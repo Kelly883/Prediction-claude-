@@ -19,14 +19,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
 const runRealDbTests = Boolean(testDatabaseUrl);
 
-if (testDatabaseUrl) {
-  process.env.DATABASE_URL = testDatabaseUrl;
-  process.env.DIRECT_URL = testDatabaseUrl;
-  // Increase interactive transaction timeout to 60 seconds (Neon default is 5s)
-  const separator = testDatabaseUrl.includes('?') ? '&' : '?';
-  if (!testDatabaseUrl.includes('options=')) {
-    process.env.DATABASE_URL += `${separator}options=-c%20idle_in_transaction_session_timeout%3D60000`;
-  }
+// DATABASE_URL and DIRECT_URL are configured by tests/renewal-integration-setup.ts
+// which also adds connection_limit, pool_timeout, and idle_in_transaction_session_timeout options.
+if (runRealDbTests && testDatabaseUrl) {
   process.env.INTEGRATION_TEST = 'true';
   (process.env as any).NODE_ENV = 'test';
   process.env.APP_URL = 'http://localhost:3000';

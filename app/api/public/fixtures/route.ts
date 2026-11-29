@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit, publicLimiter } from '@/lib/ratelimit';
 import { errorResponse } from '@/lib/rbac';
+import { utcDayBounds } from '@/lib/predictions/daily';
 
 export const runtime = 'nodejs';
 
@@ -10,11 +11,12 @@ export async function GET(req: NextRequest) {
     await checkRateLimit(publicLimiter, 'public:fixtures');
 
     const now = new Date();
+    const today = utcDayBounds(now);
 
     const posts = await prisma.predictionPost.findMany({
       where: {
         status: { in: ['published', 'scheduled'] },
-        scheduledAt: { gt: now },
+        scheduledAt: { gte: today.start, lt: today.end },
       },
       orderBy: { scheduledAt: 'asc' },
       take: 12,

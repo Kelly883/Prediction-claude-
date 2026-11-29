@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Calendar, ChevronRight, Trophy } from 'lucide-react';
+import { utcDayBounds, itemOccursOnUtcDay } from '@/lib/predictions/daily';
 
 type FixtureItem = {
   id?: string;
@@ -21,6 +22,8 @@ type Fixture = {
   league?: string | null;
   homeTeam?: string | null;
   awayTeam?: string | null;
+  homeTeamLogo?: string | null;
+  awayTeamLogo?: string | null;
   prediction?: {
     market?: string;
     selection?: string;
@@ -40,10 +43,31 @@ function formatDateTime(value?: string): { time: string; date: string; isoDate: 
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return { time: '', date: '', isoDate: '' };
   return {
-    time: parsed.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }),
-    date: parsed.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+    time: parsed.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }),
+    date: parsed.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
     isoDate: parsed.toISOString().split('T')[0],
   };
+}
+
+/**
+ * Dedupe fixtures by id, preserving first-seen order. The public endpoint
+ * returns distinct posts, but a defensive client-side dedupe guarantees the
+ * section never renders the same fixture twice (e.g. from a stale cache).
+ */
+function dedupeById(fixtures: Fixture[]): Fixture[] {
+  const seen = new Set<string>();
+  const out: Fixture[] = [];
+  for (const fixture of fixtures) {
+    if (!fixture.id || seen.has(fixture.id)) continue;
+    seen.add(fixture.id);
+    out.push(fixture);
+  }
+  return out;
+}
+
+/** True when a fixture's kickoff falls within the UTC day bounds [start, end). */
+function occursOnUtcDay(fixture: Fixture, bounds: { start: Date; end: Date }): boolean {
+  return itemOccursOnUtcDay({ matchDateTime: fixture.scheduledAt ? new Date(fixture.scheduledAt) : null }, bounds);
 }
 
 function StatusBadge({ status, time }: { status?: string; time: string }) {
@@ -241,8 +265,8 @@ function MatchRow({ fixture, isEntitled }: FixtureCardProps) {
   const parsedMatch = parseMatchString(title);
   const homeTeamName = typeof fixture.homeTeam === 'string' && fixture.homeTeam ? fixture.homeTeam : (parsedMatch?.home || '');
   const awayTeamName = typeof fixture.awayTeam === 'string' && fixture.awayTeam ? fixture.awayTeam : (parsedMatch?.away || '');
-  const homeTeamLogo: string | undefined = undefined;
-  const awayTeamLogo: string | undefined = undefined;
+  const homeTeamLogo: string | undefined = fixture.homeTeamLogo ?? undefined;
+  const awayTeamLogo: string | undefined = fixture.awayTeamLogo ?? undefined;
   const homeInitials = getTeamInitials(homeTeamName);
   const awayInitials = getTeamInitials(awayTeamName);
 
@@ -568,7 +592,15 @@ export default function MatchdayPreview() {
     );
   }
 
-  if (error || fixtures.length === 0) {
+  const bounds = utcDayBounds(new Date());
+  const todaysFixtures = dedupeById(fixtures).filter((fixture) => occursOnUtcDay(fixture, bounds));
+  const featured = todaysFixtures[0];
+  const listFixtures = todaysFixtures.slice(1);
+  const totalMatches = todaysFixtures.length;
+  const dateStr = bounds.start.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const groupedFixtures = groupFixturesByLeague(listFixtures);
+
+  if (error || todaysFixtures.length === 0) {
     return (
       <section style={{ padding: '64px 0', background: '#07110F' }}>
         <div className="container" style={{ textAlign: 'center', maxWidth: 560, margin: '0 auto' }}>
@@ -586,11 +618,6 @@ export default function MatchdayPreview() {
     );
   }
 
-  const today = new Date();
-  const dateStr = today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const totalMatches = fixtures.reduce((sum, f) => sum + (f.matchCount ?? f.items?.length ?? 1), 0);
-  const groupedFixtures = groupFixturesByLeague(fixtures);
-
   return (
     <section style={{ padding: '64px 0', background: '#07110F' }}>
       <div className="container">
@@ -604,7 +631,7 @@ export default function MatchdayPreview() {
             </h2>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <time dateTime={today.toISOString().split('T')[0]} style={{
+            <time dateTime={bounds.start.toISOString().split('T')[0]} style={{
               fontSize: 13,
               color: '#9CA3AF',
               fontFamily: 'var(--font-mono), monospace',
@@ -637,6 +664,11 @@ export default function MatchdayPreview() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+          {featured && (
+            <div style={{ paddingBottom: 4 }}>
+              <FixtureCard fixture={featured} isEntitled={isEntitled} />
+            </div>
+          )}
           {Array.from(groupedFixtures.entries()).map(([leagueName, leagueFixtures]) => (
             <LeagueSection key={leagueName} leagueName={leagueName} fixtures={leagueFixtures} isEntitled={isEntitled} />
           ))}
