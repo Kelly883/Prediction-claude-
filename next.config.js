@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  poweredByHeader: false,
   serverExternalPackages: ['sharp'],
   // `next lint` crashes in this environment with a pre-existing
   // "Cannot convert undefined or null to object" ESLint-plugin TypeError that
