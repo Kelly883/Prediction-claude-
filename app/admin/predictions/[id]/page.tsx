@@ -152,6 +152,41 @@ export default function EditPredictionPage() {
     setSaving(true);
     setError(null);
     try {
+      // Per-match validation: kick-off time is required for every match
+      const perItemErrors: string[][] = editableItems.map(() => []);
+      let hasItemError = false;
+      editableItems.forEach((item, i) => {
+        if (!item.homeTeam?.trim()) {
+          perItemErrors[i].push('Home Team is required');
+          hasItemError = true;
+        }
+        if (!item.awayTeam?.trim()) {
+          perItemErrors[i].push('Away Team is required');
+          hasItemError = true;
+        }
+        if (!item.league?.trim()) {
+          perItemErrors[i].push('League is required');
+          hasItemError = true;
+        }
+        if (!item.kickoffTime?.trim()) {
+          perItemErrors[i].push('Kick-off Time is required');
+          hasItemError = true;
+        }
+        if (!item.prediction?.trim()) {
+          perItemErrors[i].push('Pick is required');
+          hasItemError = true;
+        }
+      });
+      if (hasItemError) {
+        setError('Please complete all match fields before saving.');
+        return;
+      }
+
+      if (!title.trim()) {
+        setError('Post Title is required.');
+        return;
+      }
+
       await apiJson(`/api/admin/predictions/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

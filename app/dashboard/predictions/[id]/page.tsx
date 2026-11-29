@@ -106,11 +106,9 @@ export default function PredictionDetailPage() {
                           {item.league}
                         </span>
                       )}
-                      {item.kickoffTime && (
-                        <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
-                          {new Date(item.kickoffTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' })}
-                        </span>
-                      )}
+                      <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
+                        {item.kickoffTime ? new Date(item.kickoffTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : 'TBD'}
+                      </span>
                       {item.odds && (
                         <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
                           Odds {item.odds.toFixed(2)}

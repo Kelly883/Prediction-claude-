@@ -1,16 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { apiJson } from '@/lib/api-client';
-
-type SubscriptionView = {
-  id: string;
-  status: string;
-  autoRenew: boolean;
-  endAt: string;
-  plan: { name: string; durationDays: number };
-} | null;
 
 type PredictionItem = {
   id: string;
@@ -37,26 +28,51 @@ type PredictionView = {
 
 export default function DashboardArchivePage() {
   const [loading, setLoading] = useState(true);
-  const [subscription, setSubscription] = useState<SubscriptionView>(null);
   const [predictions, setPredictions] = useState<PredictionView[]>([]);
 
   useEffect(() => {
-    Promise.all([
-      apiJson<SubscriptionView>('/api/me/subscription'),
-      apiJson<PredictionView[]>('/api/predictions/archive'),
-    ])
-      .then(([subData, predData]) => {
-        setSubscription(subData);
-        setPredictions(predData);
-      })
+    apiJson<PredictionView[]>('/api/predictions/archive')
+      .then(setPredictions)
       .finally(() => setLoading(false));
   }, []);
-
-  const hasActiveSubscription = Boolean(subscription && subscription.status === 'active');
 
   if (loading) {
     return <div className="admin-loading">Loading archive…</div>;
   }
+
+  function formatKickoff(kickoffTime?: string | null): string {
+    if (!kickoffTime) return 'TBD';
+    return new Date(kickoffTime).toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Africa/Lagos',
+    });
+  }
+
+  function statusStyle(outcome: string) {
+    const isWon = outcome === 'won';
+    return {
+      background: isWon ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+      color: isWon ? '#10b981' : '#ef4444',
+    };
+  }
+
+  // Flatten every unlocked post's items into individual match cards,
+  // sorted by kick-off time (earliest first). Locked posts show no items.
+  const matchCards: { post: PredictionView; item: PredictionItem }[] = [];
+
+  for (const p of predictions) {
+    if (p.locked) continue;
+    for (const item of p.items ?? []) {
+      matchCards.push({ post: p, item });
+    }
+  }
+
+  matchCards.sort((a, b) => {
+    const ta = a.item.kickoffTime ? new Date(a.item.kickoffTime).getTime() : Infinity;
+    const tb = b.item.kickoffTime ? new Date(b.item.kickoffTime).getTime() : Infinity;
+    return ta - tb;
+  });
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -68,74 +84,29 @@ export default function DashboardArchivePage() {
           <p style={{ color: 'var(--chalk-muted)' }}>No archived predictions yet.</p>
         ) : (
           <div style={{ display: 'grid', gap: 12 }}>
-            {predictions.map((p) => (
-              <div
-                key={p.id}
-                style={{
-                  padding: 16,
-                  background: 'var(--pitch)',
-                  borderRadius: 4,
-                  border: '1px solid rgba(243,245,236,0.1)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontWeight: 600, color: 'var(--chalk)' }}>{p.title}</span>
-                    {p.outcome && (
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          padding: '2px 8px',
-                          borderRadius: 999,
-                          background: p.outcome === 'won' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                          color: p.outcome === 'won' ? '#10b981' : '#ef4444',
-                        }}
-                      >
-                        {p.outcome}
-                      </span>
-                    )}
-                  </div>
-                  <span className="mono" style={{ fontSize: 12, color: 'var(--chalk-muted)' }}>
-                    {new Date(p.scheduledAt).toLocaleDateString()}
-                  </span>
-                </div>
-
-                {p.locked ? (
-                  <div style={{ marginTop: 10 }}>
-                    <p style={{ fontSize: 13, color: 'var(--floodlight)', marginBottom: 8 }}>
-                      This prediction is locked.
-                    </p>
-                    {!hasActiveSubscription ? (
-                      <Link href="/dashboard/plans" className="btn btn-primary" style={{ padding: '8px 12px', fontSize: 12 }}>
-                        Subscribe to unlock
-                      </Link>
-                    ) : (
-                      <p style={{ fontSize: 12, color: 'var(--chalk-muted)' }}>
-                        Your current plan does not cover this prediction.
-                      </p>
-                    )}
-                  </div>
-                 ) : (
-                  <div style={{ marginTop: 10 }}>
-                    {p.bookingCode && (
-                      <p className="mono" style={{ fontSize: 13, color: 'var(--chalk-muted)', marginBottom: 8 }}>
-                        Booking code: <span style={{ color: 'var(--floodlight)' }}>{p.bookingCode}</span>
-                      </p>
-                    )}
-                  </div>
-                )}
-                {/* !p.locked is redundant given toTeaser() never sends items for a
-                    locked post in the first place — but this is the paywall
-                    boundary for the app's entire business model, so the client
-                    checks it explicitly too rather than relying solely on the
-                    backend never changing that contract. */}
-                {p.items?.length && !p.locked ? (
-                  <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
-                    {p.items.map((item) => (
-                      <div key={item.id} style={{ fontSize: 14, display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderTop: '1px solid rgba(243,245,236,0.06)' }}>
-                        <div>
+            {matchCards.length === 0 ? (
+              <p style={{ color: 'var(--chalk-muted)' }}>
+                All archived predictions are locked — subscribe to unlock match details.
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gap: 12 }}>
+                {matchCards.map(({ post, item }) => {
+                  const s = statusStyle(post.outcome ?? 'pending');
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: 16,
+                        background: 'var(--pitch)',
+                        borderRadius: 4,
+                        border: '1px solid rgba(243,245,236,0.1)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                           <span style={{ fontWeight: 600, color: 'var(--chalk)' }}>
                             {(item.homeTeam && item.awayTeam) ? `${item.homeTeam} vs ${item.awayTeam}` : item.match}
                           </span>
@@ -144,24 +115,46 @@ export default function DashboardArchivePage() {
                               {item.league}
                             </span>
                           )}
-                          {item.kickoffTime && (
-                            <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
-                              {new Date(item.kickoffTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' })}
-                            </span>
-                          )}
-                          {item.odds && (
-                            <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
-                              Odds {item.odds.toFixed(2)}
-                            </span>
-                          )}
                         </div>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            background: s.background,
+                            color: s.color,
+                          }}
+                        >
+                          {post.outcome?.toUpperCase() ?? 'PENDING'}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                        <span className="mono" style={{ fontSize: 12, color: 'var(--chalk-muted)', fontWeight: 600 }}>
+                          {formatKickoff(item.kickoffTime)}
+                        </span>
+                        {post.bookingCode && (
+                          <p className="mono" style={{ fontSize: 13, color: 'var(--chalk-muted)', marginBottom: 8 }}>
+                            Booking code: <span style={{ color: 'var(--floodlight)' }}>{post.bookingCode}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                        {item.odds && (
+                          <span className="mono" style={{ fontSize: 12, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace' }}>
+                            Odds {item.odds.toFixed(2)}
+                          </span>
+                        )}
                         <span className="mono" style={{ color: 'var(--chalk-muted)' }}>{item.prediction}</span>
                       </div>
-                    ))}
-                  </div>
-                ) : null}
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>
