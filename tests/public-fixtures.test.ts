@@ -5,20 +5,20 @@ import { GET } from '@/app/api/public/fixtures/route';
 // Pin "now" so the UTC day the route filters against is deterministic.
 const NOW = new Date('2026-11-28T12:00:00.000Z');
 
-const posts = vi.hoisted(() => [] as Array<{
+let posts: Array<{
   id: string;
   title: string;
   status: string;
   scheduledAt: Date;
   items: Array<{ id: string; match: string; matchDateTime: Date; prediction: string }>;
-}>);
+}> = [];
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     predictionPost: {
       findMany: vi.fn(async (args: any = {}) => {
         const where = args.where || {};
-        let results = posts.value.filter((post) => {
+        let results = posts.filter((post) => {
           if (where.status?.in && !where.status.in.includes(post.status)) return false;
           if (where.scheduledAt) {
             const t = post.scheduledAt.getTime();
@@ -29,7 +29,7 @@ vi.mock('@/lib/prisma', () => ({
         });
         if (args.orderBy) {
           const [[key, dir]] = Object.entries(args.orderBy);
-          results = [...results].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * (dir === 'desc' ? -1 : 1));
+          results = [...results].sort((a: any, b: any) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * (dir === 'desc' ? -1 : 1));
         }
         if (args.take) results = results.slice(0, args.take);
         if (args.include?.items) {
@@ -57,12 +57,12 @@ function iso(hoursOffset: number): Date {
 }
 
 async function seed(post: { id: string; title: string; status: string; scheduledAt: Date; items: Array<{ id: string; match: string; matchDateTime: Date }> }) {
-  posts.value.push({ ...post, items: post.items.map((i) => ({ ...i, prediction: 'Home' })) });
+  posts.push({ ...post, items: post.items.map((i) => ({ ...i, prediction: 'Home' })) });
 }
 
 describe('GET /api/public/fixtures (UTC day filtering)', () => {
   beforeEach(() => {
-    posts.value = [];
+    posts = [];
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
   });
