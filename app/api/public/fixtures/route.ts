@@ -47,7 +47,12 @@ export async function GET(req: NextRequest) {
       items: post.items.map((item) => ({
         id: item.id,
         match: item.match,
+        homeTeam: item.homeTeam,
+        awayTeam: item.awayTeam,
+        league: item.league,
+        kickoffTime: item.kickoffTime,
         matchDateTime: item.matchDateTime,
+        prediction: item.prediction,
       })),
     }));
 

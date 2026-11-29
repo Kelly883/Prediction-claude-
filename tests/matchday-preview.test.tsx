@@ -31,7 +31,7 @@ const actualFixture = {
   matchCount: 1,
   homeTeam: 'Arsenal',
   awayTeam: 'Chelsea',
-  items: [{ id: 'item-1', match: 'Arsenal vs Chelsea', matchDateTime: '2026-11-28T15:00:00.000Z' }],
+  items: [{ id: 'item-1', match: 'Arsenal vs Chelsea', homeTeam: 'Arsenal', awayTeam: 'Chelsea', league: 'Premier League', kickoffTime: '2026-11-28T15:00:00.000Z', matchDateTime: '2026-11-28T15:00:00.000Z' }],
 };
 
 const yesterdayFixture = {
@@ -41,7 +41,7 @@ const yesterdayFixture = {
   scheduledAt: '2026-11-27T20:00:00.000Z',
   homeTeam: 'Millwall',
   awayTeam: 'Burnley',
-  items: [{ id: 'item-y', match: 'Millwall vs Burnley', matchDateTime: '2026-11-27T20:00:00.000Z' }],
+  items: [{ id: 'item-y', match: 'Millwall vs Burnley', homeTeam: 'Millwall', awayTeam: 'Burnley', league: 'Championship', kickoffTime: '2026-11-27T20:00:00.000Z', matchDateTime: '2026-11-27T20:00:00.000Z' }],
 };
 
 const midnightBoundaryFixture = {
@@ -51,7 +51,7 @@ const midnightBoundaryFixture = {
   scheduledAt: '2026-11-29T00:00:00.000Z',
   homeTeam: 'Málaga',
   awayTeam: 'Athletic Club',
-  items: [{ id: 'item-b', match: 'Málaga vs Athletic Club', matchDateTime: '2026-11-29T00:00:00.000Z' }],
+  items: [{ id: 'item-b', match: 'Málaga vs Athletic Club', homeTeam: 'Málaga', awayTeam: 'Athletic Club', league: 'La Liga', kickoffTime: '2026-11-29T00:00:00.000Z', matchDateTime: '2026-11-29T00:00:00.000Z' }],
 };
 
 type Mounted = { container: HTMLDivElement; unmount: () => void };
@@ -158,19 +158,25 @@ describe('MatchdayPreview (real /api/public/fixtures shape)', () => {
   });
 
   it('does not double the count when a fixture has multiple prediction items', async () => {
-    const multiItem = { ...actualFixture, id: 'post-multi', matchCount: 4, items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }] };
+    const multiItem = { ...actualFixture, id: 'post-multi', matchCount: 4, items: [
+      { id: 'a', match: 'Team A vs Team B', homeTeam: 'Team A', awayTeam: 'Team B', kickoffTime: '2026-11-28T14:00:00.000Z', matchDateTime: '2026-11-28T14:00:00.000Z' },
+      { id: 'b', match: 'Team C vs Team D', homeTeam: 'Team C', awayTeam: 'Team D', kickoffTime: '2026-11-28T15:00:00.000Z', matchDateTime: '2026-11-28T15:00:00.000Z' },
+      { id: 'c', match: 'Team E vs Team F', homeTeam: 'Team E', awayTeam: 'Team F', kickoffTime: '2026-11-28T16:00:00.000Z', matchDateTime: '2026-11-28T16:00:00.000Z' },
+      { id: 'd', match: 'Team G vs Team H', homeTeam: 'Team G', awayTeam: 'Team H', kickoffTime: '2026-11-28T17:00:00.000Z', matchDateTime: '2026-11-28T17:00:00.000Z' },
+    ] };
     (globalThis as any).fetch = mockFetch([multiItem]);
     const view = await mountAsync(<MatchdayPreview />);
-    expect(view.container.textContent).toContain('1 match today');
+    expect(view.container.textContent).toContain('4 matches today');
     view.unmount();
   });
 
-  it('prevents duplicate fixtures from being rendered more than once', async () => {
+  it('renders one card per match (not one card per post)', async () => {
     (globalThis as any).fetch = mockFetch([actualFixture, actualFixture]);
     const view = await mountAsync(<MatchdayPreview />);
-    const links = view.container.querySelectorAll('a');
-    expect(links.length).toBe(1);
-    expect(links[0].getAttribute('href')).toBe('/predictions/post-1');
+    // Duplicate fixture deduped, then one item per fixture = 1 match card
+    expect(view.container.textContent).toContain('Arsenal');
+    expect(view.container.textContent).toContain('Chelsea');
+    expect(view.container.textContent).toContain('VS');
     expect(view.container.textContent).toContain('1 match today');
     view.unmount();
   });
@@ -188,35 +194,20 @@ describe('MatchdayPreview (real /api/public/fixtures shape)', () => {
     view.unmount();
   });
 
-  it('selects the earliest kickoff fixture as the featured fixture', async () => {
-    const second = { ...actualFixture, id: 'post-2', title: 'Birmingham vs Bolton', scheduledAt: '2026-11-28T17:00:00.000Z', homeTeam: 'Birmingham', awayTeam: 'Bolton' };
-    // The API returns fixtures ordered by scheduledAt ascending; the first
-    // record is therefore the next kickoff and is used as the featured fixture.
-    (globalThis as any).fetch = mockFetch([actualFixture, second]);
+  it('sorts match cards by kick-off time, earliest first', async () => {
+    const second = { ...actualFixture, id: 'post-2', title: 'Birmingham vs Bolton', scheduledAt: '2026-11-28T17:00:00.000Z', homeTeam: 'Birmingham', awayTeam: 'Bolton', items: [{ ...actualFixture.items[0], id: 'item-2', homeTeam: 'Birmingham', awayTeam: 'Bolton', kickoffTime: '2026-11-28T17:00:00.000Z', matchDateTime: '2026-11-28T17:00:00.000Z' }] };
+    const third = { ...actualFixture, id: 'post-3', title: 'Everton vs Leicester', scheduledAt: '2026-11-28T19:00:00.000Z', homeTeam: 'Everton', awayTeam: 'Leicester', items: [{ ...actualFixture.items[0], id: 'item-3', homeTeam: 'Everton', awayTeam: 'Leicester', kickoffTime: '2026-11-28T19:00:00.000Z', matchDateTime: '2026-11-28T19:00:00.000Z' }] };
+    (globalThis as any).fetch = mockFetch([third, actualFixture, second]);
     const view = await mountAsync(<MatchdayPreview />);
-    const links = view.container.querySelectorAll('a');
-    expect(links.length).toBe(2);
-    expect(links[0].getAttribute('href')).toBe('/predictions/post-1');
-    expect(view.container.textContent).toContain('Arsenal');
-    expect(view.container.textContent).toContain('Chelsea');
-    expect(view.container.textContent).toContain('Birmingham');
-    expect(view.container.textContent).toContain('Bolton');
-    view.unmount();
-  });
-
-  it('shows each fixture exactly once: featured fixture is not duplicated in the list', async () => {
-    const second = { ...actualFixture, id: 'post-2', title: 'Birmingham vs Bolton', scheduledAt: '2026-11-28T17:00:00.000Z', homeTeam: 'Birmingham', awayTeam: 'Bolton' };
-    const third = { ...actualFixture, id: 'post-3', title: 'Everton vs Leicester', scheduledAt: '2026-11-28T19:00:00.000Z', homeTeam: 'Everton', awayTeam: 'Leicester' };
-    (globalThis as any).fetch = mockFetch([actualFixture, second, third]);
-    const view = await mountAsync(<MatchdayPreview />);
-    const links = view.container.querySelectorAll('a');
-    expect(links.length).toBe(3);
-    const hrefs = Array.from(links).map((link) => link.getAttribute('href'));
-    expect(hrefs).toEqual(['/predictions/post-1', '/predictions/post-2', '/predictions/post-3']);
-    // No id appears more than once across featured card and list.
-    for (const href of hrefs) {
-      expect(Array.from(links).filter((link) => link.getAttribute('href') === href).length).toBe(1);
-    }
+    const text = view.container.textContent;
+    const arsenalIdx = text.indexOf('Arsenal');
+    const birminghamIdx = text.indexOf('Birmingham');
+    const evertonIdx = text.indexOf('Everton');
+    // Arsenal (15:00) comes before Birmingham (17:00) comes before Everton (19:00)
+    expect(arsenalIdx).toBeGreaterThanOrEqual(0);
+    expect(birminghamIdx).toBeGreaterThan(arsenalIdx);
+    expect(evertonIdx).toBeGreaterThan(birminghamIdx);
+    expect(view.container.textContent).toContain('3 matches today');
     view.unmount();
   });
 });
