@@ -152,7 +152,13 @@ model PredictionPost {
 model PredictionItem {
   id            String         @id @default(dbgenerated("(gen_random_uuid())::text"))
   postId        String
-  match         String
+  match         String?
+  homeTeam      String?
+  awayTeam      String?
+  league        String?
+  kickoffTime   DateTime?
+  odds          Decimal?
+  analysis      String?
   prediction    String
   matchDateTime DateTime?
   post          PredictionPost @relation(fields: [postId], references: [id], onDelete: Cascade)

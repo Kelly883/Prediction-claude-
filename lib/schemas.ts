@@ -58,7 +58,18 @@ export const UpdatePredictionSchema = z.object({
   planIds: z.array(z.string()).optional(),
   status: z.enum(['draft', 'scheduled', 'published', 'archived']).optional(),
   outcome: z.enum(['pending', 'won', 'lost']).optional(),
-  items: z.array(z.object({ id: z.string().optional(), match: z.string(), prediction: z.string(), matchDateTime: z.string().datetime().optional() })).optional(),
+  items: z.array(z.object({
+    id: z.string().optional(),
+    match: z.string().optional(),
+    homeTeam: z.string().optional(),
+    awayTeam: z.string().optional(),
+    league: z.string().optional(),
+    kickoffTime: z.string().datetime().optional(),
+    odds: z.number().optional(),
+    analysis: z.string().optional(),
+    prediction: z.string(),
+    matchDateTime: z.string().datetime().optional(),
+  })).optional(),
 });
 
 export const CsvConfirmSchema = z.object({

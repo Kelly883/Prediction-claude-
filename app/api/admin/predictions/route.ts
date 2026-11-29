@@ -10,7 +10,13 @@ import { parsePagination, withPaginationHeaders } from '@/lib/pagination';
 export const runtime = 'nodejs';
 
 const PredictionItemSchema = z.object({
-  match: z.string(),
+  match: z.string().optional(),
+  homeTeam: z.string().optional(),
+  awayTeam: z.string().optional(),
+  league: z.string().optional(),
+  kickoffTime: z.string().datetime().optional(),
+  odds: z.number().optional(),
+  analysis: z.string().optional(),
   prediction: z.string(),
   matchDateTime: z.string().datetime().optional(),
 });
@@ -66,7 +72,26 @@ export async function POST(req: NextRequest) {
         planIds: dto.planIds ?? [],
         status: 'draft',
         createdById: admin.sub,
-        items: { create: dto.items.map((i) => ({ ...i, matchDateTime: i.matchDateTime ? new Date(i.matchDateTime) : undefined })) },
+        items: {
+          create: dto.items.map((i) => {
+            const derivedMatch =
+              i.match ??
+              (i.homeTeam && i.awayTeam
+                ? `${i.homeTeam} vs ${i.awayTeam}`
+                : i.homeTeam ?? '');
+            return {
+              match: derivedMatch || undefined,
+              homeTeam: i.homeTeam,
+              awayTeam: i.awayTeam,
+              league: i.league,
+              kickoffTime: i.kickoffTime ? new Date(i.kickoffTime) : undefined,
+              odds: i.odds,
+              analysis: i.analysis,
+              prediction: i.prediction,
+              matchDateTime: i.matchDateTime ? new Date(i.matchDateTime) : undefined,
+            };
+          }),
+        },
       },
     });
 

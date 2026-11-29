@@ -53,8 +53,16 @@ export async function GET(req: NextRequest) {
           bookingCode: true,
           items: {
             select: {
+              id: true,
               match: true,
+              homeTeam: true,
+              awayTeam: true,
+              league: true,
+              kickoffTime: true,
+              odds: true,
+              analysis: true,
               prediction: true,
+              matchDateTime: true,
             },
             orderBy: { matchDateTime: 'asc' },
           },
@@ -74,8 +82,16 @@ export async function GET(req: NextRequest) {
       updatedAt: p.updatedAt,
       bookingCode: p.bookingCode,
       items: (p.items ?? []).map((i: any) => ({
+        id: i.id,
         match: i.match,
+        homeTeam: i.homeTeam,
+        awayTeam: i.awayTeam,
+        league: i.league,
+        kickoffTime: i.kickoffTime,
+        odds: i.odds,
+        analysis: i.analysis,
         prediction: i.prediction,
+        matchDateTime: i.matchDateTime,
       })),
     }));
 

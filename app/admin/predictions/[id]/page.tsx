@@ -21,7 +21,18 @@ import {
   Plus,
 } from 'lucide-react';
 
-type Item = { id: string; match: string; prediction: string };
+type Item = {
+  id: string;
+  match?: string | null;
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  league?: string | null;
+  kickoffTime?: string | null;
+  odds?: string | null;
+  analysis?: string | null;
+  prediction: string;
+  matchDateTime?: string | null;
+};
 type MediaAsset = { id: string; storageKey: string };
 type SubscriptionPlan = {
   id: string;
@@ -97,7 +108,18 @@ export default function EditPredictionPage() {
         setPlanIds(p.planIds ?? []);
         setFreeUntil(p.freeUntil ? p.freeUntil.slice(0, 16) : '');
         setOutcome(p.outcome || 'pending');
-        setEditableItems(p.items || []);
+        setEditableItems((p.items || []).map((it) => ({
+          id: it.id,
+          match: it.match ?? '',
+          homeTeam: it.homeTeam ?? '',
+          awayTeam: it.awayTeam ?? '',
+          league: it.league ?? '',
+          kickoffTime: it.kickoffTime ?? '',
+          odds: it.odds?.toString() ?? '',
+          analysis: it.analysis ?? '',
+          prediction: it.prediction,
+          matchDateTime: it.matchDateTime ?? '',
+        })));
       })
       .finally(() => setLoading(false));
 
@@ -143,8 +165,15 @@ export default function EditPredictionPage() {
           outcome,
           items: editableItems.map((item) => ({
             id: item.id,
-            match: item.match,
+            match: item.match || undefined,
+            homeTeam: item.homeTeam || undefined,
+            awayTeam: item.awayTeam || undefined,
+            league: item.league || undefined,
+            kickoffTime: item.kickoffTime || undefined,
+            odds: item.odds ? Number(item.odds) : undefined,
+            analysis: item.analysis || undefined,
             prediction: item.prediction,
+            matchDateTime: item.matchDateTime || undefined,
           })),
         }),
       });
@@ -457,45 +486,139 @@ export default function EditPredictionPage() {
                     key={item.id || idx}
                     className="p-3 rounded-lg bg-[var(--pitch)] border border-[rgba(243,245,236,0.08)] flex flex-col gap-2 text-xs"
                   >
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <span style={{ color: '#85a694', fontWeight: 700, fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Match {idx + 1}</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-2">
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Home Team</label>
+                        <input
+                          placeholder="e.g. Arsenal"
+                          value={item.homeTeam ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], homeTeam: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-input"
+                        />
+                      </div>
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Away Team</label>
+                        <input
+                          placeholder="e.g. Chelsea"
+                          value={item.awayTeam ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], awayTeam: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-input"
+                        />
+                      </div>
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">League</label>
+                        <select
+                          value={item.league ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], league: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-select"
+                        >
+                          <option value="">Select League</option>
+                          <option value="Premier League">Premier League</option>
+                          <option value="La Liga">La Liga</option>
+                          <option value="Serie A">Serie A</option>
+                          <option value="Bundesliga">Bundesliga</option>
+                          <option value="Ligue 1">Ligue 1</option>
+                          <option value="Championship">Championship</option>
+                          <option value="Eredivisie">Eredivisie</option>
+                          <option value="Primeira Liga">Primeira Liga</option>
+                          <option value="Champions League">Champions League</option>
+                          <option value="Europa League">Europa League</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
                     </div>
-                    <input
-                      value={item.match}
-                      onChange={(e) => {
-                        const next = [...editableItems];
-                        next[idx] = { ...next[idx], match: e.target.value };
-                        setEditableItems(next);
-                      }}
-                      placeholder="Teams (e.g. Arsenal vs Chelsea)"
-                      className="admin-match-item-input"
-                    />
-                    <input
-                      value={item.prediction}
-                      onChange={(e) => {
-                        const next = [...editableItems];
-                        next[idx] = { ...next[idx], prediction: e.target.value };
-                        setEditableItems(next);
-                      }}
-                      placeholder="Pick (e.g. Over 2.5 @ 1.85)"
-                      className="admin-match-item-input-pick"
-                    />
-                    {(editableItems ?? []).length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setEditableItems(editableItems.filter((_, i) => i !== idx))}
-                        className="p-1 bg-transparent border-none text-zinc-400 cursor-pointer hover:text-red-400 transition-colors"
-                        style={{ alignSelf: 'flex-end' }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Kick-off Time</label>
+                        <input
+                          type="time"
+                          placeholder="e.g. 20:45"
+                          value={item.kickoffTime ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], kickoffTime: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-input"
+                        />
+                      </div>
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Pick</label>
+                        <input
+                          placeholder="e.g. Over 2.5 Goals @ 1.85"
+                          value={item.prediction ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], prediction: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-input"
+                        />
+                      </div>
+                      <div className="admin-form-group">
+                        <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Odds (Optional)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="e.g. 1.85"
+                          value={item.odds ?? ''}
+                          onChange={(e) => {
+                            const next = [...editableItems];
+                            next[idx] = { ...next[idx], odds: e.target.value };
+                            setEditableItems(next);
+                          }}
+                          className="admin-input"
+                        />
+                      </div>
+                    </div>
+                    <div className="admin-form-group">
+                      <label className="text-[10px] text-[#85a694] font-semibold uppercase tracking-wider font-mono block">Analysis (Optional)</label>
+                      <textarea
+                        placeholder="e.g. Arsenal have scored in last 8 home games..."
+                        value={item.analysis ?? ''}
+                        onChange={(e) => {
+                          const next = [...editableItems];
+                          next[idx] = { ...next[idx], analysis: e.target.value };
+                          setEditableItems(next);
+                        }}
+                        rows={2}
+                        className="admin-input"
+                      />
+                    </div>
+                    <div className="flex justify-end mt-2">
+                      {(editableItems ?? []).length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm('Remove this match?')) {
+                              setEditableItems(editableItems.filter((_, i) => i !== idx));
+                            }
+                          }}
+                          className="text-xs text-red-400 border border-red-500/40 hover:bg-red-500/10 cursor-pointer font-semibold inline-flex items-center gap-1 px-2 py-1 rounded"
+                        >
+                          <Trash2 size={12} />
+                          Remove Match
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
               <button
                 type="button"
-                onClick={() => setEditableItems([...editableItems, { id: '', match: '', prediction: '' }])}
+                onClick={() => setEditableItems([...editableItems, { id: '', homeTeam: '', awayTeam: '', league: '', kickoffTime: '', odds: '', analysis: '', prediction: '' }])}
                 className="text-xs text-[#f5b335] bg-transparent border-none cursor-pointer font-semibold inline-flex items-center gap-1"
                 style={{ padding: '4px 0' }}
               >

@@ -45,11 +45,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (dto.items) {
       updatePayload.items = {
         deleteMany: {},
-        create: dto.items.map((item) => ({
-          match: item.match,
-          prediction: item.prediction,
-          matchDateTime: item.matchDateTime ? new Date(item.matchDateTime) : undefined,
-        })),
+        create: dto.items.map((item) => {
+          const derivedMatch =
+            item.match ??
+            (item.homeTeam && item.awayTeam
+              ? `${item.homeTeam} vs ${item.awayTeam}`
+              : item.homeTeam ?? '');
+          return {
+            match: derivedMatch || undefined,
+            homeTeam: item.homeTeam,
+            awayTeam: item.awayTeam,
+            league: item.league,
+            kickoffTime: item.kickoffTime ? new Date(item.kickoffTime) : undefined,
+            odds: item.odds,
+            analysis: item.analysis,
+            prediction: item.prediction,
+            matchDateTime: item.matchDateTime ? new Date(item.matchDateTime) : undefined,
+          };
+        }),
       };
     }
 

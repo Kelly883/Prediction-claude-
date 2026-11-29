@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 
 type MediaAsset = { id: string; storageKey: string };
-type PostItem = { id?: string; match: string; prediction: string };
 type SubscriptionPlan = {
   id: string;
   name: string;
@@ -37,14 +36,64 @@ type Post = {
   bookingCode: string;
   visibility: 'plan_specific' | 'subscribers' | 'free_window';
   planIds?: string[];
-  items?: PostItem[];
+  items?: MatchItem[];
   media?: MediaAsset[];
 };
 
 const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/jpg'];
 
-const emptyItem = () => ({ match: '', prediction: '' });
+const TIME_OPTIONS = [
+  '09:00',
+  '10:00',
+  '11:00',
+  '12:00',
+  '13:00',
+  '14:00',
+  '15:00',
+  '16:00',
+  '17:00',
+  '18:00',
+  '19:00',
+  '20:00',
+  '21:00',
+  '21:30',
+  '22:00',
+];
+
+const LEAGUE_OPTIONS = [
+  'Premier League',
+  'La Liga',
+  'Serie A',
+  'Bundesliga',
+  'Ligue 1',
+  'Championship',
+  'Eredivisie',
+  'Primeira Liga',
+  'Champions League',
+  'Europa League',
+  'Other',
+];
+
+type MatchItem = {
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  kickoffTime: string;
+  pick: string;
+  odds: string;
+  analysis: string;
+};
+
+const emptyItem = (): MatchItem => ({
+  homeTeam: '',
+  awayTeam: '',
+  league: '',
+  kickoffTime: '',
+  pick: '',
+  odds: '',
+  analysis: '',
+});
 
 export default function AdminPredictionsPage() {
   const canManagePredictions = useHasPermission(PERMISSIONS.pages.predictions);
@@ -56,13 +105,15 @@ export default function AdminPredictionsPage() {
   const [showManualForm, setShowManualForm] = useState(false);
 
   const [title, setTitle] = useState('');
-  const [scheduledAt, setScheduledAt] = useState('');
+  const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().split('T')[0]);
+  const [scheduledTime, setScheduledTime] = useState('');
   const [bookingCode, setBookingCode] = useState('');
   const [visibility, setVisibility] = useState<'plan_specific' | 'subscribers' | 'free_window'>('subscribers');
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
-  const [items, setItems] = useState([emptyItem()]);
+  const [items, setItems] = useState<MatchItem[]>([emptyItem()]);
 
   const [error, setError] = useState<string | null>(null);
+  const [itemErrors, setItemErrors] = useState<string[][]>([]);
   const [saving, setSaving] = useState(false);
 
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -93,26 +144,81 @@ export default function AdminPredictionsPage() {
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setItemErrors([]);
 
     try {
+      // Top-level required checks
+      if (!title.trim()) {
+        setError('Post Title is required.');
+        return;
+      }
+      if (!scheduledDate || !scheduledTime) {
+        setError('Scheduled Match Time is required.');
+        return;
+      }
+
+      // Per-match validation
+      const perItemErrors: string[][] = items.map(() => []);
+      let hasItemError = false;
+      items.forEach((item, i) => {
+        if (!item.homeTeam.trim()) {
+          perItemErrors[i].push('Home Team is required');
+          hasItemError = true;
+        }
+        if (!item.awayTeam.trim()) {
+          perItemErrors[i].push('Away Team is required');
+          hasItemError = true;
+        }
+        if (!item.league.trim()) {
+          perItemErrors[i].push('League is required');
+          hasItemError = true;
+        }
+        if (!item.kickoffTime.trim()) {
+          perItemErrors[i].push('Kick-off Time is required');
+          hasItemError = true;
+        }
+        if (!item.pick.trim()) {
+          perItemErrors[i].push('Pick is required');
+          hasItemError = true;
+        }
+      });
+      if (hasItemError) {
+        setError('Please complete all match fields before publishing.');
+        setItemErrors(perItemErrors);
+        return;
+      }
+
+      const scheduledAt = new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString();
+
       await apiJson<Post>('/api/admin/predictions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title,
-          scheduledAt: new Date(scheduledAt).toISOString(),
+          scheduledAt,
           bookingCode,
           visibility,
           planIds: (visibility === 'subscribers' || visibility === 'plan_specific') ? selectedPlanIds : [],
-          items: items.filter((i) => i.match && i.prediction),
+          items: items.map((item) => ({
+            homeTeam: item.homeTeam,
+            awayTeam: item.awayTeam,
+            league: item.league,
+            kickoffTime: item.kickoffTime ? new Date(`${scheduledDate}T${item.kickoffTime}:00`).toISOString() : undefined,
+            pick: item.pick,
+            odds: item.odds ? Number(item.odds) : undefined,
+            analysis: item.analysis,
+            prediction: item.pick,
+          })),
         }),
       });
 
       setTitle('');
-      setScheduledAt('');
+      setScheduledDate(new Date().toISOString().split('T')[0]);
+      setScheduledTime('');
       setBookingCode('');
       setSelectedPlanIds([]);
       setItems([emptyItem()]);
+      setItemErrors([]);
       setShowManualForm(false);
       load();
     } catch (err) {
@@ -216,139 +322,281 @@ export default function AdminPredictionsPage() {
           </div>
 
           <form onSubmit={createPost} className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-4">
-              <div className="admin-form-group">
-                <label htmlFor="title" className="admin-form-label">Post Title</label>
-                <input
-                  id="title"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Saturday European Big 5 Banker"
-                  className="admin-input"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <div className="admin-form-group">
-                  <label htmlFor="scheduledAt" className="admin-form-label">Scheduled Match Time</label>
+                  <label htmlFor="title" className="admin-form-label">Post Title</label>
+                  <p className="text-[10px] text-[#85a694] mt-1">
+                    This is the name for the whole post. Not a single match.
+                  </p>
                   <input
-                    id="scheduledAt"
-                    type="datetime-local"
+                    id="title"
                     required
-                    value={scheduledAt}
-                    onChange={(e) => setScheduledAt(e.target.value)}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Friday Night Accumulator"
                     className="admin-input"
                   />
                 </div>
+
                 <div className="admin-form-group">
-                  <label htmlFor="bookingCode" className="admin-form-label">Betting Booking Code</label>
+                  <label htmlFor="scheduledDate" className="admin-form-label">
+                    Scheduled Match Time
+                  </label>
+                  <p className="text-[10px] text-[#85a694] mt-1">
+                    When should this post go live for subscribers?
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      id="scheduledDate"
+                      type="date"
+                      required
+                      value={scheduledDate}
+                      onChange={(e) => setScheduledDate(e.target.value)}
+                      className="admin-input"
+                    />
+                    <select
+                      id="scheduledTime"
+                      required
+                      value={scheduledTime}
+                      onChange={(e) => setScheduledTime(e.target.value)}
+                      className="admin-select"
+                    >
+                      <option value="" disabled>
+                        Select match time
+                      </option>
+                      {TIME_OPTIONS.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="admin-form-group">
+                  <label htmlFor="bookingCode" className="admin-form-label">
+                    Betting Booking Code
+                  </label>
+                  <p className="text-[10px] text-[#85a694] mt-1">
+                    Optional. Booking code from bookmaker.
+                  </p>
                   <input
                     id="bookingCode"
-                    required
                     value={bookingCode}
                     onChange={(e) => setBookingCode(e.target.value)}
-                    placeholder="e.g. BC-98342 or SportyBet code"
+                    placeholder="e.g. BK12345"
                     className="admin-input mono-text"
                     style={{ fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}
                   />
                 </div>
-              </div>
 
-              <div className="admin-form-group">
-                <label htmlFor="visibility" className="admin-form-label">Subscriber Visibility</label>
-                <select
-                  id="visibility"
-                  value={visibility}
-                  onChange={(e) => handleVisibilityChange(e.target.value as any)}
-                  className="admin-select"
-                >
-                  <option value="subscribers">All Active Subscribers</option>
-                  <option value="plan_specific">Plan-Specific VIPs</option>
-                  <option value="free_window">Free Window (Promotional)</option>
-                </select>
+                <div className="admin-form-group">
+                  <label htmlFor="visibility" className="admin-form-label">
+                    Subscriber Visibility
+                  </label>
+                  <select
+                    id="visibility"
+                    value={visibility}
+                    onChange={(e) => handleVisibilityChange(e.target.value as any)}
+                    className="admin-select"
+                  >
+                    <option value="subscribers">All Subscribers</option>
+                    <option value="plan_specific">VIP Only</option>
+                    <option value="free_window">Free Users</option>
+                  </select>
 
-                {(visibility === 'subscribers' || visibility === 'plan_specific') && (
-                  <div className="p-3 rounded-xl bg-[var(--pitch)] border border-[rgba(243,245,236,0.14)] space-y-2 mt-2">
-                    <label className="text-xs text-[#85a694] font-semibold uppercase tracking-wider font-mono block">
-                      {visibility === 'subscribers' ? 'Visible To All Admin-Created Plans' : 'Select Admin-Created Subscription Plans'}
-                    </label>
-                    {availablePlans.length === 0 ? (
-                      <p className="text-xs text-[#9fb3a6] italic">
-                        No subscription plans created by admin yet. Create plans in the Membership Plans section.
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-2">
-                        {availablePlans.map((plan) => (
-                          <label key={plan.id} className="flex items-center gap-2 text-xs text-white bg-[#0f2b1d] p-2 rounded-lg border border-[rgba(243,245,236,0.1)] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={selectedPlanIds.includes(plan.id)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedPlanIds([...selectedPlanIds, plan.id]);
-                                } else {
-                                  setSelectedPlanIds(selectedPlanIds.filter((id) => id !== plan.id));
-                                }
-                              }}
-                              className="rounded border-zinc-700 bg-zinc-900 text-[#f5b335] focus:ring-[#f5b335]"
-                            />
-                            <span className="font-medium">{plan.name}</span>
-                            <span className="text-[10px] text-[#85a694] ml-auto">({plan.durationDays}d)</span>
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  {(visibility === 'subscribers' || visibility === 'plan_specific') && (
+                    <div className="p-3 rounded-xl bg-[var(--pitch)] border border-[rgba(243,245,236,0.14)] space-y-2 mt-2">
+                      <label className="text-xs text-[#85a694] font-semibold uppercase tracking-wider font-mono block">
+                        {visibility === 'subscribers'
+                          ? 'Visible To All Admin-Created Plans'
+                          : 'Select Admin-Created Subscription Plans'}
+                      </label>
+                      {availablePlans.length === 0 ? (
+                        <p className="text-xs text-[#9fb3a6] italic">
+                          No subscription plans created by admin yet. Create plans in the Membership Plans section.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2">
+                          {availablePlans.map((plan) => (
+                            <label key={plan.id} className="flex items-center gap-2 text-xs text-white bg-[#0f2b1d] p-2 rounded-lg border border-[rgba(243,245,236,0.1)] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={selectedPlanIds.includes(plan.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPlanIds([...selectedPlanIds, plan.id]);
+                                  } else {
+                                    setSelectedPlanIds(selectedPlanIds.filter((id) => id !== plan.id));
+                                  }
+                                }}
+                                className="rounded border-zinc-700 bg-zinc-900 text-[#f5b335] focus:ring-[#f5b335]"
+                              />
+                              <span className="font-medium">{plan.name}</span>
+                              <span className="text-[10px] text-[#85a694] ml-auto">({plan.durationDays}d)</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
 
             {/* Dynamic Match Items */}
             <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-white uppercase" style={{ letterSpacing: '0.08em' }}>
-                  Individual Match Predictions ({items.length})
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setItems([...items, emptyItem()])}
-                  className="text-xs text-[#f5b335] bg-transparent border-none cursor-pointer font-semibold inline-flex items-center gap-1"
-                >
-                  <Plus size={12} />
-                  Add Another Match
-                </button>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <label className="text-xs font-bold text-white uppercase" style={{ letterSpacing: '0.08em' }}>
+                    Individual Match Predictions ({items.length})
+                  </label>
+                  <p className="text-[10px] text-[#85a694] mt-1">
+                    Each match is ONE fixture. Add one block per match.
+                  </p>
+                </div>
               </div>
 
               {items.map((item, i) => (
-                <div key={i} className="admin-match-item">
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <input
-                      placeholder="Teams (e.g. Arsenal vs Chelsea)"
-                      value={item.match}
-                      onChange={(e) => setItems(items.map((it, idx) => (idx === i ? { ...it, match: e.target.value } : it)))}
-                      className="admin-match-item-input"
+                <div
+                  key={i}
+                  className="admin-match-item border border-[rgba(243,245,236,0.1)] rounded-xl p-3 mb-2 bg-[#0b1c17]/40"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-2">
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Home Team</label>
+                      <input
+                        placeholder="e.g. Arsenal"
+                        value={item.homeTeam}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, homeTeam: e.target.value } : it)))
+                        }
+                        className="admin-input"
+                      />
+                      {itemErrors[i]?.includes('Home Team is required') && (
+                        <p className="text-[10px] text-red-400 mt-1">Home Team is required</p>
+                      )}
+                    </div>
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Away Team</label>
+                      <input
+                        placeholder="e.g. Chelsea"
+                        value={item.awayTeam}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, awayTeam: e.target.value } : it)))
+                        }
+                        className="admin-input"
+                      />
+                      {itemErrors[i]?.includes('Away Team is required') && (
+                        <p className="text-[10px] text-red-400 mt-1">Away Team is required</p>
+                      )}
+                    </div>
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">League</label>
+                      <select
+                        value={item.league}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, league: e.target.value } : it)))
+                        }
+                        className="admin-select"
+                      >
+                        <option value="" disabled>
+                          Select League
+                        </option>
+                        {LEAGUE_OPTIONS.map((l) => (
+                          <option key={l} value={l}>{l}</option>
+                        ))}
+                      </select>
+                      {itemErrors[i]?.includes('League is required') && (
+                        <p className="text-[10px] text-red-400 mt-1">League is required</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-2">
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Kick-off Time</label>
+                      <input
+                        type="time"
+                        placeholder="e.g. 20:45"
+                        value={item.kickoffTime}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, kickoffTime: e.target.value } : it)))
+                        }
+                        className="admin-input"
+                      />
+                      <p className="text-[10px] text-[#85a694] mt-1">
+                        Kick-off time for THIS match, not the post time.
+                      </p>
+                      {itemErrors[i]?.includes('Kick-off Time is required') && (
+                        <p className="text-[10px] text-red-400 mt-1">Kick-off Time is required</p>
+                      )}
+                    </div>
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Pick</label>
+                      <input
+                        placeholder="e.g. Over 2.5 Goals @ 1.85"
+                        value={item.pick}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, pick: e.target.value } : it)))
+                        }
+                        className="admin-input"
+                      />
+                      {itemErrors[i]?.includes('Pick is required') && (
+                        <p className="text-[10px] text-red-400 mt-1">Pick is required</p>
+                      )}
+                    </div>
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Odds (Optional)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="e.g. 1.85"
+                        value={item.odds}
+                        onChange={(e) =>
+                          setItems(items.map((it, idx) => (idx === i ? { ...it, odds: e.target.value } : it)))
+                        }
+                        className="admin-input"
+                      />
+                    </div>
+                  </div>
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Analysis (Optional)</label>
+                    <textarea
+                      placeholder="e.g. Arsenal have scored in last 8 home games..."
+                      value={item.analysis}
+                      onChange={(e) =>
+                        setItems(items.map((it, idx) => (idx === i ? { ...it, analysis: e.target.value } : it)))
+                      }
+                      rows={3}
+                      className="admin-input"
                     />
                   </div>
-                  <div style={{ width: 180, borderTop: '1px solid rgba(243,245,236,0.1)', paddingTop: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <input
-                      placeholder="Pick (e.g. Over 2.5 @ 1.85)"
-                      value={item.prediction}
-                      onChange={(e) => setItems(items.map((it, idx) => (idx === i ? { ...it, prediction: e.target.value } : it)))}
-                      className="admin-match-item-input-pick"
-                    />
+                  <div className="flex justify-end mt-2">
                     {items.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => setItems(items.filter((_, idx) => idx !== i))}
-                        className="p-1 bg-transparent border-none text-zinc-400 cursor-pointer hover:text-red-400 transition-colors"
+                        onClick={() => {
+                          if (window.confirm('Remove this match?')) {
+                            setItems(items.filter((_, idx) => idx !== i));
+                          }
+                        }}
+                        className="text-xs text-red-400 border border-red-500/40 hover:bg-red-500/10 cursor-pointer font-semibold inline-flex items-center gap-1 px-2 py-1 rounded"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={12} />
+                        Remove Match
                       </button>
                     )}
                   </div>
                 </div>
               ))}
+
+              <button
+                type="button"
+                onClick={() => setItems([...items, emptyItem()])}
+                className="text-xs text-[#f5b335] border border-[#f5b335]/30 hover:bg-[#f5b335]/10 cursor-pointer font-semibold inline-flex items-center gap-1 px-3 py-1.5 rounded"
+              >
+                <Plus size={12} />
+                + Add Another Match
+              </button>
             </div>
 
             {error && (

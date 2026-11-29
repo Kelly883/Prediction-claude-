@@ -12,7 +12,18 @@ type SubscriptionView = {
   plan: { name: string; durationDays: number };
 } | null;
 
-type PredictionItem = { id: string; match: string; prediction: string };
+type PredictionItem = {
+  id: string;
+  match?: string | null;
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  league?: string | null;
+  kickoffTime?: string | null;
+  odds?: number | null;
+  analysis?: string | null;
+  prediction: string;
+  matchDateTime?: string | null;
+};
 type PredictionView = {
   id: string;
   title: string;
@@ -124,7 +135,26 @@ export default function DashboardArchivePage() {
                   <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
                     {p.items.map((item) => (
                       <div key={item.id} style={{ fontSize: 14, display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderTop: '1px solid rgba(243,245,236,0.06)' }}>
-                        <span>{item.match}</span>
+                        <div>
+                          <span style={{ fontWeight: 600, color: 'var(--chalk)' }}>
+                            {(item.homeTeam && item.awayTeam) ? `${item.homeTeam} vs ${item.awayTeam}` : item.match}
+                          </span>
+                          {item.league && (
+                            <span style={{ fontSize: 11, color: 'var(--chalk-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                              {item.league}
+                            </span>
+                          )}
+                          {item.kickoffTime && (
+                            <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
+                              {new Date(item.kickoffTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' })}
+                            </span>
+                          )}
+                          {item.odds && (
+                            <span style={{ fontSize: 10, color: 'var(--chalk-muted)', fontFamily: 'var(--font-mono), monospace', marginLeft: 6 }}>
+                              Odds {item.odds.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
                         <span className="mono" style={{ color: 'var(--chalk-muted)' }}>{item.prediction}</span>
                       </div>
                     ))}
