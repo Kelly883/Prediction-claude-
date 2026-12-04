@@ -22,6 +22,15 @@ export async function GET(req: NextRequest) {
       take: 12,
       include: {
         items: {
+          select: {
+            id: true,
+            match: true,
+            homeTeam: true,
+            awayTeam: true,
+            league: true,
+            kickoffTime: true,
+            matchDateTime: true,
+          },
           orderBy: { matchDateTime: 'asc' },
           take: 6,
         },
@@ -52,7 +61,6 @@ export async function GET(req: NextRequest) {
         league: item.league,
         kickoffTime: item.kickoffTime,
         matchDateTime: item.matchDateTime,
-        prediction: item.prediction,
       })),
     }));
 

@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import { prisma } from './prisma';
+import { formatCsvValue } from './csv-safe';
 
 const REQUIRED_COLUMNS = ['date', 'time', 'matches', 'prediction', 'booking_code'];
 const MAX_ROWS = 2000; // a matchday post is a handful to a few dozen matches — 2000 is already generous headroom
@@ -56,7 +57,7 @@ export function previewCsv(csvContent: string): CsvPreviewResult {
 }
 
 export function toErrorCsv(errors: CsvRowError[]): string {
-  const lines = ['line,message', ...errors.map((e) => `${e.line},"${e.message.replace(/"/g, '""')}"`)];
+  const lines = ['line,message', ...errors.map((e) => `${e.line},${formatCsvValue(e.message)}`)];
   return lines.join('\n');
 }
 

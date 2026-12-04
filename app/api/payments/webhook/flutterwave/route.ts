@@ -50,14 +50,46 @@ export async function POST(req: NextRequest) {
       await writeAudit({
         action: 'payment.webhook_verification_failed',
         targetId: txRef,
-        metadata: { provider: 'flutterwave', txId, txRef, status: verification.status },
+        metadata: {
+          provider: 'flutterwave',
+          txId,
+          txRef,
+          status: verification.status,
+          conclusive: verification.conclusive,
+        },
       });
+
+      // INCONCLUSIVE (network/timeout/5xx/malformed/partial record): we do NOT
+      // know whether the charge happened. Marking the transaction failed here
+      // would be terminal and would permanently block a later successful webhook
+      // (handleVerifiedWebhook no-ops on failed). Ask Flutterwave to retry
+      // instead, leaving the transaction pending.
+      if (!verification.verified) {
+        return NextResponse.json(
+          { error: 'Transaction verification temporarily unavailable' },
+          { status: 503 },
+        );
+      }
+
+      // Conclusive record with a non-success status. Only an explicit terminal
+      // failure is persisted as failed; pending/other statuses stay pending so a
+      // later delivery can settle them.
+      const isTerminalFailure = ['failed', 'cancelled', 'abandoned', 'reversed'].includes(
+        verification.status,
+      );
+      if (!isTerminalFailure) {
+        return NextResponse.json(
+          { received: true, status: verification.status },
+          { status: 202 },
+        );
+      }
+
       await handleVerifiedWebhook({
         providerReference: txRef,
         status: 'failed',
-        amountPaid: verification.amount || Number(body.data?.amount) || 0,
-        currencyPaid: verification.currency || body.data?.currency || 'NGN',
-        customerEmail: verification.customerEmail || body.data?.customer?.email,
+        amountPaid: verification.amount,
+        currencyPaid: verification.currency,
+        customerEmail: verification.customerEmail,
         rawPayload: { webhook: body, verification: verification.raw },
       }).catch(() => {});
 

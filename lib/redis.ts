@@ -61,9 +61,26 @@ function createInMemoryRedis() {
       entry.expiresAt = Date.now() + seconds * 1000;
       return 1;
     },
-    sadd: async () => 1,
-    smembers: async () => [],
-    eval: async () => [1, 0],
+    // Lua eval support for atomic compare-and-delete lock release and
+    // compare-and-extend lock renewal used by lib/media.ts.
+    // Dispatches on script content: "expire" = renew (extend TTL), "del" = release (delete key).
+    eval: async (_script: string, keys: string[], args: unknown[]) => {
+      const [key] = keys;
+      const [token, ttl] = args;
+      const entry = inMemoryStore.get(key);
+      if (!entry) return 0;
+      if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
+        inMemoryStore.delete(key);
+        return 0;
+      }
+      if (entry.value !== token) return 0;
+      if (String(_script).includes('expire')) {
+        entry.expiresAt = Date.now() + Number(ttl) * 1000;
+        return 1;
+      }
+      inMemoryStore.delete(key);
+      return 1;
+    },
     evalsha: async () => [1, 0],
   };
 }

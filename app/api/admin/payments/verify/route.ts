@@ -46,6 +46,12 @@ export async function POST(req: NextRequest) {
       throw new ApiError(400, `Transaction already marked as ${tx.status}`);
     }
 
+    // The provider must match the one the transaction was created with; otherwise
+    // a caller could probe a reference against the wrong provider's API.
+    if (tx.provider && provider !== tx.provider) {
+      throw new ApiError(400, 'Provider does not match transaction');
+    }
+
     let verification: { verified: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; raw: unknown };
 
     if (provider === 'paystack') {

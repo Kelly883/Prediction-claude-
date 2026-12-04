@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import sharp from 'sharp';
 import crypto from 'crypto';
@@ -7,8 +7,294 @@ import path from 'path';
 import { prisma } from './prisma';
 import { canView } from './entitlement';
 import { ApiError } from './rbac';
+import { redis } from './redis';
 
 const SIGNED_URL_TTL = Number(process.env.SIGNED_URL_TTL_SECONDS ?? 300);
+
+/**
+ * Retention period for S3 scratch objects (watermarked copies).
+ *
+ * Scratch objects are created on-demand when a viewer requests a watermarked
+ * image, and the signed URL returned to the viewer is valid for SIGNED_URL_TTL
+ * seconds. The scratch object only needs to outlive that window. S3 lifecycle
+ * expiration is not immediate (can take up to 24 hours), so we set the
+ * retention to a multiple of the TTL with a floor of 1 day to provide a safe
+ * upper bound on scratch-object accumulation.
+ *
+ * Configuration: S3 bucket lifecycle rule targeting the `scratch/` prefix only.
+ * Never target `predictions/` or any permanent upload prefix. Deployment of
+ * this lifecycle rule is PENDING DEPLOYMENT — it must be applied to the actual
+ * S3 bucket via AWS console, CLI, Terraform, or CloudFormation. Mocked tests
+ * prove application behaviour only; they do not prove AWS lifecycle expiration
+ * is deployed or functioning.
+ */
+export const SCRATCH_OBJECT_RETENTION_SECONDS = Math.max(
+  SIGNED_URL_TTL * 24,
+  24 * 60 * 60, // 1 day minimum floor
+);
+
+/**
+ * Minimum age (in seconds) a scratch object must reach before cleanup is
+ * allowed to delete it. Protects against a race where a concurrent request's
+ * cleanup deletes a scratch object that this request just created between its
+ * own cleanup and PutObjectCommand. Set to 4x the signed URL TTL (minimum 2
+ * minutes) so that any object still potentially being served by an active
+ * signed URL is never removed mid-flight.
+ */
+export const SCRATCH_OBJECT_MIN_AGE_SECONDS = Math.max(
+  SIGNED_URL_TTL * 4,
+  2 * 60, // 2 minute minimum floor
+);
+
+/**
+ * Distributed per-source-key lock for scratch-object generation.
+ *
+ * Serialises the cleanup+generate sequence in buildWatermarkedCopy so that
+ * concurrent requests for the same source key do not create duplicate scratch
+ * objects. Different source keys use different lock keys and never block one
+ * another.
+ *
+ * Uses the same SET NX EX claim-on-consume pattern as lib/refresh-jti.ts:
+ *   - Atomic acquisition: first request to SET NX wins; others get null
+ *   - Unique token per acquisition: release verifies ownership (compare-and-delete)
+ *   - TTL expiration: abandoned locks self-destruct after SCRATCH_LOCK_TTL_SECONDS
+ *   - Fail-closed acquisition: if Redis errors or the lock is contended after retries,
+ *     acquireScratchLock throws and the request cannot proceed without a lock.
+ *     This prevents concurrent scratch-object creation at the cost of
+ *     temporarily unavailability when Redis is down.
+ *   - Fail-open release: release failures are logged but do not fail the request;
+ *     the lock expires via TTL.
+ */
+const SCRATCH_LOCK_TTL_SECONDS = 30;
+const SCRATCH_LOCK_RENEWAL_INTERVAL_MS = 10_000; // Renew every 10s (1/3 of TTL)
+const SCRATCH_LOCK_RETRY_DELAY_MS = 100;
+const SCRATCH_LOCK_MAX_RETRIES = 5;
+
+/**
+ * Lua script for atomic compare-and-delete lock release.
+ *
+ * Executed on the Redis server as a single atomic operation:
+ *   1. GET the lock key's current value
+ *   2. Compare it to the caller's token
+ *   3. If equal, DEL the key and return 1
+ *   4. Otherwise return 0 (lock expired or owned by another caller)
+ */
+const SCRATCH_LOCK_RELEASE_LUA = [
+  'if redis.call("get", KEYS[1]) == ARGV[1] then',
+  '  return redis.call("del", KEYS[1])',
+  'else',
+  '  return 0',
+  'end',
+].join('\n');
+
+/**
+ * Lua script for atomic compare-and-extend lock renewal.
+ *
+ * Executed on the Redis server as a single atomic operation:
+ *   1. GET the lock key's current value
+ *   2. Compare it to the caller's token
+ *   3. If equal, EXPIRE the key with the new TTL and return 1
+ *   4. Otherwise return 0 (lock expired or owned by another caller)
+ *
+ * A stale owner can never extend another owner's lock because the
+ * ownership check and TTL extension happen atomically on the Redis server.
+ */
+const SCRATCH_LOCK_RENEW_LUA = [
+  'if redis.call("get", KEYS[1]) == ARGV[1] then',
+  '  return redis.call("expire", KEYS[1], ARGV[2])',
+  'else',
+  '  return 0',
+  'end',
+].join('\n');
+
+/**
+ * Handle to a held distributed scratch lock.
+ *
+ * Encapsulates the lock token, automatic renewal, ownership state, and
+ * atomic release. Renewal runs on an interval while the lock is held; if
+ * renewal ever fails or detects that another caller owns the lock, the
+ * interval stops, `held` becomes false, and the lock will expire naturally.
+ * The caller must check `held` before creating scratch objects and stop
+ * work if the lock is lost.
+ */
+interface ScratchLockHandle {
+  readonly token: string;
+  /** True while the lock is still held; becomes false if renewal fails or the lock expires. */
+  held: boolean;
+  /** Stops renewal and atomically releases the lock if still owned. */
+  release: () => Promise<void>;
+}
+
+function scratchLockKey(sourceKey: string): string {
+  return `scratch-lock:${sourceKey.replace(/\//g, '_')}`;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Atomically renews a scratch lock's TTL if the caller still owns it.
+ * Returns true if the lock was extended, false if the lock was lost
+ * (expired or owned by another caller).
+ */
+export async function renewScratchLock(
+  sourceKey: string,
+  token: string,
+): Promise<boolean> {
+  const lockKey = scratchLockKey(sourceKey);
+  try {
+    const result = await redis.eval(
+      SCRATCH_LOCK_RENEW_LUA,
+      [lockKey],
+      [token, String(SCRATCH_LOCK_TTL_SECONDS)],
+    );
+    return result === 1;
+  } catch (err) {
+    console.error('Scratch lock renewal failed:', err);
+    return false;
+  }
+}
+
+/**
+ * Attempts to acquire a distributed lock for the given source key.
+ *
+ * Fail-closed: throws if the lock cannot be acquired (Redis unavailable
+ * or contended after retries). Callers must not proceed without a lock,
+ * as that would recreate the concurrent scratch-object creation race.
+ *
+ * Starts automatic TTL renewal (every SCRATCH_LOCK_RENEWAL_INTERVAL_MS)
+ * so the lock cannot expire mid-processing under normal conditions.
+ */
+export async function acquireScratchLock(sourceKey: string): Promise<ScratchLockHandle> {
+  const lockKey = scratchLockKey(sourceKey);
+  const token = crypto.randomUUID();
+
+  // Tracks whether the lock is still held. Set to false when renewal
+  // fails (lock expired or owned by another caller) so that buildWatermarkedCopy
+  // can detect lock loss and abort instead of creating a duplicate scratch object.
+  let lockHeld = true;
+
+  for (let attempt = 0; attempt <= SCRATCH_LOCK_MAX_RETRIES; attempt++) {
+    try {
+      const claimed = await redis.set(lockKey, token, {
+        nx: true,
+        ex: SCRATCH_LOCK_TTL_SECONDS,
+      });
+      if (claimed !== null && claimed !== undefined) {
+        // Start automatic renewal so the lock survives the full
+        // cleanup+generate sequence, even if image processing is slow.
+        let renewalTimer: NodeJS.Timeout | null = setInterval(async () => {
+          const renewed = await renewScratchLock(sourceKey, token);
+          if (!renewed) {
+            lockHeld = false;
+            clearInterval(renewalTimer!);
+            renewalTimer = null;
+          }
+        }, SCRATCH_LOCK_RENEWAL_INTERVAL_MS);
+
+        return {
+          token,
+          get held(): boolean {
+            return lockHeld;
+          },
+          release: async () => {
+            if (renewalTimer) {
+              clearInterval(renewalTimer);
+              renewalTimer = null;
+            }
+            await releaseScratchLock(sourceKey, token);
+          },
+        };
+      }
+    } catch (err) {
+      throw new Error(
+        `Scratch lock unavailable for ${sourceKey}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    if (attempt < SCRATCH_LOCK_MAX_RETRIES) {
+      await sleepMs(SCRATCH_LOCK_RETRY_DELAY_MS);
+    }
+  }
+
+  throw new Error(
+    `Scratch lock could not be acquired for ${sourceKey} after ${SCRATCH_LOCK_MAX_RETRIES + 1} attempts`,
+  );
+}
+
+/**
+ * Releases a distributed scratch lock only if the caller still owns it.
+ * Uses an atomic Lua script (EVAL) for compare-and-delete so that a lock
+ * cannot be deleted by a stale owner after it has expired and been
+ * re-acquired by another request (TOCTOU race between separate GET and DEL).
+ */
+async function releaseScratchLock(sourceKey: string, token: string): Promise<void> {
+  const lockKey = scratchLockKey(sourceKey);
+  try {
+    await redis.eval(
+      SCRATCH_LOCK_RELEASE_LUA,
+      [lockKey],
+      [token],
+    );
+    // Released === 1: lock was deleted (we owned it).
+    // Released === 0: lock not owned by us or already expired — nothing to do.
+  } catch (err) {
+    // Lock will expire via TTL; log but do not fail the request
+    console.error('Scratch lock release failed:', err);
+  }
+}
+
+/**
+ * Finds the most recent fresh scratch object for the given source key.
+ * "Fresh" means younger than SCRATCH_OBJECT_MIN_AGE_SECONDS, i.e. still
+ * potentially being served by an active signed URL. Returns the object key
+ * or null if none exists.
+ */
+async function findExistingScratchObject(sourceKey: string): Promise<string | null> {
+  if (!isS3Configured()) return null;
+  const s3 = getS3Client();
+  const bucket = process.env.S3_BUCKET!;
+  const prefix = `scratch/${sourceKey.replace(/\//g, '_')}-`;
+  const minAgeMs = SCRATCH_OBJECT_MIN_AGE_SECONDS * 1000;
+  const now = Date.now();
+
+  let continuationToken: string | undefined;
+
+  try {
+    do {
+      const listed = await s3.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          MaxKeys: 1000,
+          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        }),
+      );
+
+      const candidates = (listed.Contents ?? []).filter((obj) => {
+        if (!obj.Key || !obj.LastModified) return false;
+        return now - obj.LastModified.getTime() <= minAgeMs;
+      });
+
+      if (candidates.length > 0) {
+        candidates.sort(
+          (a, b) => b.LastModified!.getTime() - a.LastModified!.getTime(),
+        );
+        return candidates[0].Key!;
+      }
+
+      continuationToken = listed.IsTruncated
+        ? (listed.NextContinuationToken ?? undefined)
+        : undefined;
+    } while (continuationToken);
+  } catch (_err) {
+    console.error('Failed to find existing scratch object:', _err);
+  }
+
+  return null;
+}
 
 export const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024; // Strict 5 MB limit
 export const MAX_IMAGE_DIMENSION = 10000; // 10,000 px max input width / height safeguard
@@ -126,7 +412,7 @@ export async function sanitizeAndValidateImage(rawBuffer: Buffer, declaredType?:
       limitInputPixels: MAX_IMAGE_TOTAL_PIXELS,
     });
     metadata = await pipeline.metadata();
-  } catch (err) {
+  } catch {
     throw new ApiError(400, 'Invalid or corrupted image.');
   }
 
@@ -395,23 +681,149 @@ export async function getMediaBuffer(mediaId: string): Promise<{ buffer: Buffer;
   }
 }
 
-async function buildWatermarkedCopy(sourceKey: string, watermarkText: string): Promise<string> {
+/**
+ * Deletes any existing scratch objects for the same source key prefix before
+ * a new watermarked copy is created. This bounds scratch-object accumulation
+ * to at most one object per source key at any time. Permanent uploads under
+ * the `predictions/` prefix are never touched. Idempotent: missing objects
+ * and empty listings are handled gracefully.
+ *
+ * Pagination: ListObjectsV2 returns at most MaxKeys (1000) objects per
+ * response. If IsTruncated is true, we continue listing with the
+ * NextContinuationToken until all matching objects are deleted.
+ *
+ * Partial failure: If a batch delete fails partway, the remaining objects
+ * will be cleaned up on the next invocation of this function (opportunistic
+ * cleanup, supplemented by S3 lifecycle expiration for eventual cleanup).
+ */
+async function cleanupExistingScratchCopies(sourceKey: string): Promise<void> {
+  if (!isS3Configured()) return;
   const s3 = getS3Client();
   const bucket = process.env.S3_BUCKET!;
-  const original = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: sourceKey }));
-  const buffer = await streamToBuffer(original.Body as NodeJS.ReadableStream);
+  const prefix = `scratch/${sourceKey.replace(/\//g, '_')}-`;
+  const minAgeMs = SCRATCH_OBJECT_MIN_AGE_SECONDS * 1000;
+  const now = Date.now();
 
-  const svg = `<svg><text x="10" y="30" font-size="18" fill="white" fill-opacity="0.7">${escapeXml(
-    watermarkText,
-  )}</text></svg>`;
+  let continuationToken: string | undefined;
 
-  const watermarked = await sharp(buffer)
-    .composite([{ input: Buffer.from(svg), gravity: 'southeast' }])
-    .toBuffer();
+  try {
+    // Loop over paginated listings to handle more than MaxKeys objects.
+    do {
+      const listed = await s3.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          MaxKeys: 1000,
+          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        }),
+      );
+      // Only delete objects older than the minimum age. This protects against
+      // a race where a concurrent request's cleanup deletes a scratch object
+      // that this request just created between its own cleanup and PutObjectCommand.
+      const objects = (listed.Contents ?? []).filter((obj) => {
+        if (!obj.Key) return false;
+        if (!obj.LastModified) return true; // No timestamp — safe to delete
+        return now - obj.LastModified.getTime() > minAgeMs;
+      });
+      const keys = objects.map((obj) => obj.Key);
+      if (keys.length === 0) {
+        if (!listed.IsTruncated) return;
+        continuationToken = listed.NextContinuationToken ?? undefined;
+        continue;
+      }
 
-  const destKey = `scratch/${sourceKey.replace(/\//g, '_')}-${Date.now()}.jpg`;
-  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: destKey, Body: watermarked, ContentType: 'image/jpeg' }));
-  return destKey;
+      // S3 DeleteObjects supports up to 1000 keys per request. Delete in
+      // batches to stay within the limit.
+      for (let i = 0; i < keys.length; i += 1000) {
+        const batch = keys.slice(i, i + 1000);
+        await s3.send(
+          new DeleteObjectsCommand({
+            Bucket: bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })) },
+          }),
+        );
+      }
+
+      continuationToken = listed.IsTruncated
+        ? (listed.NextContinuationToken ?? undefined)
+        : undefined;
+    } while (continuationToken);
+  } catch (_err) {
+    console.error('Failed to cleanup existing scratch copies:', _err);
+  }
+}
+
+export async function buildWatermarkedCopy(sourceKey: string, watermarkText: string): Promise<string> {
+  // Acquire a distributed per-source-key lock so concurrent requests for the
+  // same source key serialise their cleanup+generate sequence and do not
+  // create duplicate scratch objects. Fail-closed if Redis is unavailable:
+  // proceeding without a lock would recreate the concurrency race.
+  const lock = await acquireScratchLock(sourceKey);
+  try {
+    // Remove any scratch objects left over from previous views of this source
+    // so accumulation stays bounded at one object per source key.
+    await cleanupExistingScratchCopies(sourceKey);
+
+    // Reuse a fresh scratch object if one exists (created by a concurrent
+    // request while we were waiting for the lock). This prevents duplicate
+    // scratch objects under concurrency: the second request reuses the first
+    // request's freshly generated object instead of creating its own.
+    const existingKey = await findExistingScratchObject(sourceKey);
+    if (existingKey) {
+      return existingKey;
+    }
+
+    // Abort if the lock was lost before processing began.
+    if (!lock.held) {
+      throw new Error(
+        `Scratch lock lost for ${sourceKey} before processing — aborting to prevent duplicate scratch object.`,
+      );
+    }
+
+    const s3 = getS3Client();
+    const bucket = process.env.S3_BUCKET!;
+    const original = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: sourceKey }));
+    const buffer = await streamToBuffer(original.Body as NodeJS.ReadableStream);
+
+    const svg = `<svg><text x="10" y="30" font-size="18" fill="white" fill-opacity="0.7">${escapeXml(
+      watermarkText,
+    )}</text></svg>`;
+
+    const watermarked = await sharp(buffer)
+      .composite([{ input: Buffer.from(svg), gravity: 'southeast' }])
+      .toBuffer();
+
+    const destKey = `scratch/${sourceKey.replace(/\//g, '_')}-${Date.now()}.jpg`;
+
+    // Abort if ownership was lost during Sharp processing. Do not persist the
+    // scratch object if we no longer hold the lock.
+    if (!lock.held) {
+      throw new Error(
+        `Scratch lock lost for ${sourceKey} during processing — aborting to prevent duplicate scratch object.`,
+      );
+    }
+
+    // Persist via saveToStorage which supports both S3 and local filesystem.
+    // The exact destKey is recorded so cleanup only ever removes our own object.
+    await saveToStorage(destKey, watermarked, 'image/jpeg');
+
+    // Post-persistence ownership verification. Actively verify we still own
+    // the lock via atomic compare-and-extend (Lua). This catches ownership
+    // loss that happened during the upload but before the next renewal
+    // interval fired. We only delete destKey (our own object), never another
+    // worker's object.
+    const stillOwns = await renewScratchLock(sourceKey, lock.token);
+    if (!stillOwns) {
+      await removeFromStorage(destKey);
+      throw new Error(
+        `Scratch lock lost for ${sourceKey} during upload — scratch object cleaned up.`,
+      );
+    }
+
+    return destKey;
+  } finally {
+    await lock.release();
+  }
 }
 
 function escapeXml(input: string) {

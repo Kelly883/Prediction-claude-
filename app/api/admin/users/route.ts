@@ -175,6 +175,17 @@ export async function DELETE(req: NextRequest) {
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) throw new ApiError(404, 'User not found');
 
+    // Privilege boundary: the superadmin account can never be soft-deleted
+    // through this endpoint, and a non-superadmin admin may not delete other
+    // admins. Without this, any admin holding pages.users + 2FA could disable
+    // the highest-privileged account (or a peer) and lock the platform out.
+    if (user.role === 'superadmin') {
+      throw new ApiError(403, 'The super admin account cannot be deleted');
+    }
+    if (user.role === 'admin' && admin.role !== 'superadmin') {
+      throw new ApiError(403, 'Only a super admin can delete an admin account');
+    }
+
     await prisma.user.update({
       where: { id },
       data: { deletedAt: new Date() },

@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     }
 
     const accessToken = await issueAccessToken({ sub: user.id, role: user.role });
-    const refreshToken = await issueRefreshToken(user.id);
+    const refreshToken = await issueRefreshToken(user.id, user.tokenVersion);
     await touchSession(user.id, req);
 
     if (user.role === 'admin') {

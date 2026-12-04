@@ -142,7 +142,14 @@ export function hasPermission(user: { role: string; permissions: string[] }, per
 export async function optionalUser(req: NextRequest): Promise<AccessTokenPayload | null> {
   const token = req.cookies.get('access_token')?.value;
   if (!token) return null;
-  return verifyAccessToken(token);
+  const payload = await verifyAccessToken(token);
+  if (!payload) return null;
+  const record = await prisma.user.findUnique({
+    where: { id: payload.sub },
+    select: { deletedAt: true },
+  });
+  if (!record || record.deletedAt) return null;
+  return payload;
 }
 
 export function errorResponse(err: unknown): NextResponse {
@@ -153,7 +160,7 @@ export function errorResponse(err: unknown): NextResponse {
     const message = err.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
     return NextResponse.json({ error: message }, { status: 400 });
   }
-  console.error(err);
+  console.error({ message: err instanceof Error ? err.message : String(err), status: 500 });
   return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 }
 

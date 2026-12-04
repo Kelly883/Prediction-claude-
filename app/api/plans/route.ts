@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { errorResponse } from '@/lib/rbac';
-import { checkRateLimit, defaultLimiter } from '@/lib/ratelimit';
+import { checkRateLimit, defaultLimiter, getClientIp } from '@/lib/ratelimit';
 
 export const runtime = 'nodejs';
 
@@ -10,7 +10,7 @@ export const runtime = 'nodejs';
 // per request is exactly the shape of endpoint that gets scraped/hammered.
 export async function GET(req: NextRequest) {
   try {
-    const ip = req.headers.get('x-forwarded-for') ?? 'unknown';
+    const ip = getClientIp(req);
     if (!(await checkRateLimit(defaultLimiter, ip))) {
       return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
     }

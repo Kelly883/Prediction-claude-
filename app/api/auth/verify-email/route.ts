@@ -42,7 +42,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         error: reason === 'expired' ? 'This verification link has expired.' : 'Invalid or already used verification token',
         reason,
-        email: user?.email ?? null,
       }, { status: 400 });
     }
 
@@ -56,7 +55,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         error: 'Invalid verification token',
         reason: user?.deletedAt ? 'account_deleted' : 'user_not_found',
-        email: user?.email ?? null,
       }, { status: 400 });
     }
 

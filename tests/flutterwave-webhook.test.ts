@@ -289,4 +289,59 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     expect(fakeDb._transactionStatus('tx-flw-1')).toBe('failed');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
+
+  it('does not permanently fail a transaction when provider verification is inconclusive', async () => {
+    mockFlutterwaveVerify.mockResolvedValue({
+      verified: false,
+      conclusive: false,
+      txRef: 'ref-flw-123',
+      amount: 0,
+      currency: '',
+      status: 'failed',
+      raw: { error: 'upstream 503' },
+    });
+
+    const { POST } = await import('@/app/api/payments/webhook/flutterwave/route');
+    const req = new NextRequest('http://localhost/api/payments/webhook/flutterwave', {
+      method: 'POST',
+      headers: { 'verif-hash': 'test_flw_secret_hash' },
+      body: JSON.stringify({
+        event: 'charge.completed',
+        data: { id: 999, tx_ref: 'ref-flw-123', status: 'successful', amount: 5000, currency: 'NGN' },
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(503);
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
+    expect(fakeDb._subscriptionCount()).toBe(0);
+  });
+
+  it('leaves the transaction pending (202) when the provider record is not yet settled', async () => {
+    mockFlutterwaveVerify.mockResolvedValue({
+      verified: true,
+      conclusive: true,
+      txRef: 'ref-flw-123',
+      amount: 5000,
+      currency: 'NGN',
+      status: 'pending',
+      customerEmail: 'payer@example.com',
+      raw: {},
+    });
+
+    const { POST } = await import('@/app/api/payments/webhook/flutterwave/route');
+    const req = new NextRequest('http://localhost/api/payments/webhook/flutterwave', {
+      method: 'POST',
+      headers: { 'verif-hash': 'test_flw_secret_hash' },
+      body: JSON.stringify({
+        event: 'charge.completed',
+        data: { id: 999, tx_ref: 'ref-flw-123', status: 'pending', amount: 5000, currency: 'NGN' },
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(202);
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
+    expect(fakeDb._subscriptionCount()).toBe(0);
+  });
 });

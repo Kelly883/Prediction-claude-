@@ -48,7 +48,7 @@ export async function consumeRefreshJti(jti: string): Promise<boolean> {
     // Upstash REST returns 'OK' on success, null when NX fails.
     return claimed !== null && claimed !== undefined;
   } catch (err) {
-    console.error('Refresh JTI store unavailable, allowing refresh (fail-open):', err);
-    return true;
+    console.error('Refresh JTI store unavailable, failing closed:', err);
+    return false;
   }
 }

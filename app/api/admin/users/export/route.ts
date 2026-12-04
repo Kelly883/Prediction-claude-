@@ -4,6 +4,7 @@ import { requirePermissionWith2FA, errorResponse } from '@/lib/rbac';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
 import { writeAudit } from '@/lib/audit';
+import { formatCsvValue } from '@/lib/csv-safe';
 
 export const runtime = 'nodejs';
 
@@ -21,8 +22,7 @@ export async function POST(req: NextRequest) {
     await writeAudit({ actorId: admin.sub, action: 'user.export', metadata: { count: users.length } });
 
     const header = 'id,name,email,phone,country,createdAt';
-    const escapeCsv = (val: string) => `"${val.replace(/"/g, '""').replace(/\n/g, ' ').replace(/\r/g, '')}"`;
-    const rows = users.map((u: any) => `${u.id},${escapeCsv(u.name)},${u.email},${escapeCsv(u.phone ?? '')},${u.country},${u.createdAt instanceof Date ? u.createdAt.toISOString() : new Date(u.createdAt).toISOString()}`);
+    const rows = users.map((u: any) => `${u.id},${formatCsvValue(u.name)},${formatCsvValue(u.email)},${formatCsvValue(u.phone ?? '')},${formatCsvValue(u.country)},${formatCsvValue(u.createdAt instanceof Date ? u.createdAt.toISOString() : new Date(u.createdAt).toISOString())}`);
     return NextResponse.json({ csv: [header, ...rows].join('\n') });
   } catch (err) {
     return errorResponse(err);
