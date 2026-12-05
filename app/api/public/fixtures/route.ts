@@ -1,14 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { checkRateLimit, publicLimiter } from '@/lib/ratelimit';
+import { checkRateLimit, getClientIp, publicLimiter } from '@/lib/ratelimit';
 import { errorResponse } from '@/lib/rbac';
 import { utcDayBounds } from '@/lib/predictions/daily';
 
 export const runtime = 'nodejs';
 
+interface PublicFixtureItemResponse {
+  id: string;
+  match: string | null;
+  homeTeam: string | null;
+  awayTeam: string | null;
+  league: string | null;
+  kickoffTime: Date | null;
+  matchDateTime: Date | null;
+}
+
+interface PublicFixtureResponse {
+  id: string;
+  scheduledAt: Date;
+  status: string;
+  matchCount: number;
+  league: string | null;
+  homeTeam: string | null;
+  awayTeam: string | null;
+  items: PublicFixtureItemResponse[];
+}
+
 export async function GET(req: NextRequest) {
   try {
-    await checkRateLimit(publicLimiter, 'public:fixtures');
+    const allowed = await checkRateLimit(publicLimiter, `public:fixtures:${getClientIp(req)}`);
+    if (!allowed) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
 
     const now = new Date();
     const today = utcDayBounds(now);
@@ -20,8 +44,20 @@ export async function GET(req: NextRequest) {
       },
       orderBy: { scheduledAt: 'asc' },
       take: 12,
-      include: {
+      select: {
+        id: true,
+        scheduledAt: true,
+        status: true,
         items: {
+          select: {
+            id: true,
+            match: true,
+            homeTeam: true,
+            awayTeam: true,
+            league: true,
+            kickoffTime: true,
+            matchDateTime: true,
+          },
           orderBy: { matchDateTime: 'asc' },
           take: 6,
         },
@@ -35,24 +71,26 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    const fixtures = posts.map((post) => ({
+    // Explicit allowlist mapping: never spread DB records, never expose raw
+    // admin-authored post titles (which may contain picks, odds, or codes),
+    // and never expose prediction picks, booking codes, odds, analysis,
+    // confidence, or internal notes.
+    const fixtures: PublicFixtureResponse[] = posts.map((post: any) => ({
       id: post.id,
-      title: post.title,
       scheduledAt: post.scheduledAt,
       status: post.status,
-      matchCount: post.items.length,
+      matchCount: Array.isArray(post.items) ? post.items.length : 0,
       league: post.analysisResult?.league ?? null,
       homeTeam: post.analysisResult?.homeTeam ?? null,
       awayTeam: post.analysisResult?.awayTeam ?? null,
-      items: post.items.map((item) => ({
+      items: (post.items ?? []).map((item: any): PublicFixtureItemResponse => ({
         id: item.id,
-        match: item.match,
-        homeTeam: item.homeTeam,
-        awayTeam: item.awayTeam,
-        league: item.league,
-        kickoffTime: item.kickoffTime,
-        matchDateTime: item.matchDateTime,
-        prediction: item.prediction,
+        match: item.match ?? null,
+        homeTeam: item.homeTeam ?? null,
+        awayTeam: item.awayTeam ?? null,
+        league: item.league ?? null,
+        kickoffTime: item.kickoffTime ?? null,
+        matchDateTime: item.matchDateTime ?? null,
       })),
     }));
 
