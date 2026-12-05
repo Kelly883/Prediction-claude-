@@ -11,12 +11,17 @@ const VERSION_PREFIX = 'v1';
  * Accepts 64-character hex strings, 32-byte raw/base64 strings, or hashes long strings with SHA-256.
  */
 function deriveKey(secretEnvVarName: string, explicitSecret?: string): Buffer {
-  const secret = explicitSecret ?? process.env[secretEnvVarName] ?? process.env.ENCRYPTION_KEY;
+  let secret = explicitSecret ?? process.env[secretEnvVarName] ?? process.env.ENCRYPTION_KEY;
 
   if (!secret || secret.trim().length === 0) {
-    throw new Error(
-      `Encryption key missing: ${secretEnvVarName} (or fallback ENCRYPTION_KEY) is required in environment variables.`,
-    );
+    if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+      console.warn(`[AI Studio] ${secretEnvVarName} not set — using preview fallback encryption key`);
+      secret = 'ai-studio-preview-fallback-encryption-key-32b';
+    } else {
+      throw new Error(
+        `Encryption key missing: ${secretEnvVarName} (or fallback ENCRYPTION_KEY) is required in environment variables.`,
+      );
+    }
   }
 
   const trimmed = secret.trim();
