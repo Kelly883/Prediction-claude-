@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { verifyAccessToken, AccessTokenPayload } from './auth';
 import { prisma } from './prisma';
 import { PERMISSIONS, type Permission } from './permissions';
+import { timingSafeStringEqual } from './timing-safe';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -136,6 +137,22 @@ export async function requirePermissionWith2FA(req: NextRequest, permission: Per
 export function hasPermission(user: { role: string; permissions: string[] }, permission: Permission): boolean {
   if (user.role === 'superadmin') return true;
   return user.permissions.includes(permission);
+}
+
+/**
+ * Verifies the `Authorization: Bearer <CRON_SECRET>` header used by Vercel
+ * Cron and any operator-triggered invocation. Fails closed (401) when the
+ * server secret is absent, when the header is missing, or when it does not
+ * match — and compares in constant time so the secret cannot be guessed
+ * byte-by-byte. Never rely on route obscurity for scheduled jobs.
+ */
+export function requireCronSecret(req: NextRequest): void {
+  const secret = process.env.CRON_SECRET;
+  const header = req.headers.get('authorization');
+  const expected = secret ? `Bearer ${secret}` : '';
+  if (!secret || !header || !timingSafeStringEqual(header, expected)) {
+    throw new ApiError(401, 'Unauthorized');
+  }
 }
 
 /** Optional auth — used by routes that behave differently for logged-out visitors. */

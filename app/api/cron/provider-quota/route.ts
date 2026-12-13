@@ -1,17 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeStringEqual } from '@/lib/timing-safe';
 import { getRequestId, withRequestId } from '@/lib/request-id';
-import { errorResponse } from '@/lib/rbac';
+import { errorResponse, requireCronSecret } from '@/lib/rbac';
 import { refreshProviderQuota, assessQuota } from '@/lib/api/quota';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
-
-function isAuthorized(req: NextRequest): boolean {
-  const expected = `Bearer ${process.env.CRON_SECRET}`;
-  const header = req.headers.get('authorization');
-  return Boolean(process.env.CRON_SECRET && header && timingSafeStringEqual(header, expected));
-}
 
 /**
  * Provider quota refresh cron (Phase 1 — Stage 3; hardened §8).
@@ -31,11 +24,8 @@ function isAuthorized(req: NextRequest): boolean {
  * invocations never issue duplicate `/status` polls.
  */
 async function handle(req: NextRequest): Promise<NextResponse> {
-  if (!isAuthorized(req)) {
-    return withRequestId(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }));
-  }
-
   try {
+    requireCronSecret(req);
     const now = new Date();
     const snapshot = await refreshProviderQuota(now, { dedupeWindowSeconds: 30 });
     const assessment = assessQuota(snapshot);

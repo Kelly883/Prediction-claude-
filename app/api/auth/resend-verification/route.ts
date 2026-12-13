@@ -22,14 +22,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Too many attempts, try again shortly' }, { status: 429 });
     }
 
-    const genericResponse = (emailSent: boolean) => NextResponse.json({
+    // Always report the same outcome. Distinguishing "sent" from "not sent"
+    // (e.g. account missing or already verified) turns this endpoint into an
+    // account-enumeration oracle. The UI still gets a success signal so it can
+    // show "check your inbox"; the real send result is only recorded in the
+    // internal audit trail.
+    const genericResponse = (extra: Record<string, unknown> = {}) => NextResponse.json({
       message: "If an account exists for that email and isn't already verified, a new verification link has been sent.",
-      emailSent,
+      emailSent: true,
+      ...extra,
     });
 
     const user = normalizedEmail ? await prisma.user.findUnique({ where: { email: normalizedEmail } }) : null;
     if (!user || user.deletedAt || user.emailVerifiedAt) {
-      return genericResponse(false);
+      return genericResponse();
     }
 
     let emailSent = false;
@@ -51,10 +57,10 @@ export async function POST(req: NextRequest) {
         await sendVerificationEmail(user.email, verificationUrl);
         emailSent = true;
       } catch (emailErr) {
+        // Never surface the raw verification URL/token in an API response
+        // (the previous dev-mode branch returned it to the caller); the
+        // link is delivered only via the mailbox. Log the failure server-side.
         console.error('Failed to send verification email', emailErr);
-        if (process.env.NODE_ENV !== 'production') {
-          return NextResponse.json({ message: 'Email not configured — dev mode verification link below.', devVerificationUrl: verificationUrl, emailSent: true });
-        }
       }
     });
 
@@ -64,7 +70,7 @@ export async function POST(req: NextRequest) {
       metadata: { email: normalizedEmail, emailSent },
     });
 
-    return genericResponse(emailSent);
+    return genericResponse();
   } catch (err) {
     return errorResponse(err);
   }

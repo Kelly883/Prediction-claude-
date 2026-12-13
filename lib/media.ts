@@ -329,12 +329,20 @@ function isS3Configured(): boolean {
 let s3ClientInstance: S3Client | null = null;
 function getS3Client(): S3Client {
   if (!s3ClientInstance) {
+    const accessKeyId = process.env.S3_ACCESS_KEY_ID;
+    const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+    // Fail closed: never fall back to placeholder credentials. Callers only
+    // reach this when S3 storage is configured (S3_BUCKET set), so missing
+    // credentials are a deployment misconfiguration, not a dev convenience.
+    if (!accessKeyId || !secretAccessKey) {
+      throw new ApiError(503, 'Media storage is not configured.');
+    }
     s3ClientInstance = new S3Client({
       endpoint: process.env.S3_ENDPOINT,
       region: process.env.S3_REGION ?? 'auto',
       credentials: {
-        accessKeyId: process.env.S3_ACCESS_KEY_ID || 'local',
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || 'local',
+        accessKeyId,
+        secretAccessKey,
       },
     });
   }
@@ -342,6 +350,27 @@ function getS3Client(): S3Client {
 }
 
 const LOCAL_STORAGE_DIR = path.join(process.cwd(), 'storage');
+
+/**
+ * Resolves a storage key to an absolute path strictly inside LOCAL_STORAGE_DIR.
+ *
+ * Keys are generated server-side today (crypto.randomUUID), but treating them
+ * as untrusted here is deliberate defense-in-depth: a future caller that
+ * derives a key from user input must not be able to read or write outside the
+ * storage root (e.g. `../../.env`). Symlinks cannot escape because the
+ * resolved path is compared against the resolved base directory.
+ */
+function resolveLocalStoragePath(key: string): string {
+  if (!key || key.includes('\0')) {
+    throw new ApiError(400, 'Invalid storage key.');
+  }
+  const base = path.resolve(LOCAL_STORAGE_DIR);
+  const resolved = path.resolve(base, key);
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) {
+    throw new ApiError(400, 'Invalid storage key.');
+  }
+  return resolved;
+}
 
 /**
  * Validates binary signature / magic bytes of untrusted image buffer.
@@ -529,7 +558,7 @@ async function saveToStorage(key: string, buffer: Buffer, mimeType: string): Pro
       })
     );
   } else {
-    const filePath = path.join(LOCAL_STORAGE_DIR, key);
+    const filePath = resolveLocalStoragePath(key);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, buffer);
   }
@@ -545,7 +574,7 @@ async function removeFromStorage(key: string): Promise<void> {
       const bucket = process.env.S3_BUCKET!;
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     } else {
-      const filePath = path.join(LOCAL_STORAGE_DIR, key);
+      const filePath = resolveLocalStoragePath(key);
       await fs.unlink(filePath).catch(() => {});
     }
   } catch (err) {
@@ -674,7 +703,7 @@ export async function getMediaBuffer(mediaId: string): Promise<{ buffer: Buffer;
     const mimeType = asset.storageKey.endsWith('.png') ? 'image/png' : 'image/jpeg';
     return { buffer, mimeType };
   } else {
-    const filePath = path.join(LOCAL_STORAGE_DIR, asset.storageKey);
+    const filePath = resolveLocalStoragePath(asset.storageKey);
     const buffer = await fs.readFile(filePath);
     const mimeType = asset.storageKey.endsWith('.png') ? 'image/png' : 'image/jpeg';
     return { buffer, mimeType };

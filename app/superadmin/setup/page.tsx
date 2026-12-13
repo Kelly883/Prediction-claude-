@@ -18,6 +18,7 @@ export default function SuperAdminSetupPage() {
   const [otpauthUri, setOtpauthUri] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [bootstrapSecret, setBootstrapSecret] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,7 +55,10 @@ export default function SuperAdminSetupPage() {
     try {
       const res = await apiJson<{ id: string; secret: string; otpauthUri: string }>('/api/superadmin/setup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bootstrapSecret ? { 'x-admin-bootstrap-secret': bootstrapSecret } : {}),
+        },
         body: JSON.stringify({ name, email, password }),
       });
       setBootstrapId(res.id);
@@ -145,6 +149,10 @@ export default function SuperAdminSetupPage() {
             <div className="field">
               <label htmlFor="confirmPassword">Confirm Password</label>
               <input id="confirmPassword" type="password" required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Repeat password" className="admin-input" />
+            </div>
+            <div className="field">
+              <label htmlFor="bootstrapSecret">Bootstrap Secret</label>
+              <input id="bootstrapSecret" type="password" autoComplete="off" value={bootstrapSecret} onChange={(e) => setBootstrapSecret(e.target.value)} placeholder="ADMIN_BOOTSTRAP_SECRET from server env" className="admin-input" />
             </div>
             {error && <div className="error-text">{error}</div>}
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Continue to 2FA Setup</button>

@@ -25,19 +25,17 @@ export async function POST(req: NextRequest) {
 
     if (!record || record.usedAt || record.expiresAt < new Date()) {
       const reason = !record ? 'token_not_found' : record.usedAt ? 'already_used' : 'expired';
-      const user = record ? await prisma.user.findUnique({ where: { id: record.userId }, select: { email: true, deletedAt: true } }) : null;
-      if (user?.deletedAt) {
-        await writeAudit({
-          action: 'auth.email_verification_failed',
-          targetId: record?.userId,
-          metadata: { reason: 'account_deleted' },
-        });
-        return NextResponse.json({ error: 'Invalid verification token', reason: 'account_deleted' }, { status: 400 });
-      }
+      const user = record ? await prisma.user.findUnique({ where: { id: record.userId }, select: { deletedAt: true } }) : null;
+      // The response must never echo the account email or distinguish
+      // deleted-account state to an unauthenticated caller: anyone holding
+      // an old/expired link would otherwise learn which address (and
+      // whether the account still exists) it was issued to. The granular
+      // reason stays in the server-side audit trail only.
+      const failureReason = user?.deletedAt ? 'account_deleted' : reason;
       await writeAudit({
         action: 'auth.email_verification_failed',
         targetId: record?.userId,
-        metadata: { reason },
+        metadata: { reason: failureReason },
       });
       return NextResponse.json({
         error: reason === 'expired' ? 'This verification link has expired.' : 'Invalid or already used verification token',
@@ -54,7 +52,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({
         error: 'Invalid verification token',
-        reason: user?.deletedAt ? 'account_deleted' : 'user_not_found',
+        reason: 'invalid',
       }, { status: 400 });
     }
 

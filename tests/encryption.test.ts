@@ -118,3 +118,60 @@ describe('AES-256-GCM Encryption Utility (lib/encryption.ts)', () => {
     expect(JSON.stringify(safeSubscription)).not.toContain(encrypted);
   });
 });
+
+describe('Encryption key rotation (lib/encryption.ts)', () => {
+  const oldKey = '1'.repeat(64);
+  const newKey = '2'.repeat(64);
+  const originalCurrent = process.env.PAYMENT_TOKEN_ENCRYPTION_KEY;
+  const originalPrevious = process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS;
+  const originalGlobalPrevious = process.env.ENCRYPTION_KEY_PREVIOUS;
+
+  beforeEach(() => {
+    delete process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+  });
+
+  afterEach(() => {
+    if (originalCurrent === undefined) delete process.env.PAYMENT_TOKEN_ENCRYPTION_KEY;
+    else process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = originalCurrent;
+    if (originalPrevious === undefined) delete process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS;
+    else process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS = originalPrevious;
+    if (originalGlobalPrevious === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    else process.env.ENCRYPTION_KEY_PREVIOUS = originalGlobalPrevious;
+  });
+
+  it('decrypts ciphertext created with the previous key during rotation', () => {
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = oldKey;
+    const encryptedWithOldKey = encryptPaymentToken('rotating-token');
+
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = newKey;
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS = oldKey;
+
+    expect(decryptPaymentToken(encryptedWithOldKey)).toBe('rotating-token');
+  });
+
+  it('fails to decrypt once the previous key is no longer configured', () => {
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = oldKey;
+    const encryptedWithOldKey = encryptPaymentToken('rotating-token');
+
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = newKey;
+
+    expect(() => decryptPaymentToken(encryptedWithOldKey)).toThrow(
+      /authentication tag verification failed/i,
+    );
+  });
+
+  it('always encrypts new data with the current key, never the previous one', () => {
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = newKey;
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS = oldKey;
+    const encrypted = encryptPaymentToken('new-data');
+
+    // Old key alone must not decrypt data written after rotation.
+    process.env.PAYMENT_TOKEN_ENCRYPTION_KEY = oldKey;
+    delete process.env.PAYMENT_TOKEN_ENCRYPTION_KEY_PREVIOUS;
+
+    expect(() => decryptPaymentToken(encrypted)).toThrow(
+      /authentication tag verification failed/i,
+    );
+  });
+});

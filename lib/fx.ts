@@ -3,6 +3,17 @@ import { redis } from './redis';
 const CACHE_TTL_SECONDS = Number(process.env.FX_CACHE_TTL_SECONDS ?? 6 * 60 * 60); // 6h (design doc Section 9)
 
 /**
+ * Converts a caught error into a single safe log-only string. Provider fetch
+ * errors can embed the full request URL and arbitrary response text, so we
+ * keep only the error name/message and strip control characters to prevent
+ * log-line forgery or terminal escape injection.
+ */
+function safeErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 300);
+}
+
+/**
  * Caching is an optimization, not a requirement — if Redis is unreachable
  * or misconfigured, the correct behavior is "skip the cache, fetch live
  * every time" (slower, still correct), not "fail the whole subscription
@@ -20,7 +31,7 @@ export async function getFxRate(from: string, to: string): Promise<number> {
       return cached;
     }
   } catch (err) {
-    console.error('FX cache read failed, fetching live rate instead:', err);
+    console.error('FX cache read failed, fetching live rate instead:', safeErrorMessage(err));
   }
 
   const rate = await fetchFromProvider(from, to);
@@ -28,7 +39,7 @@ export async function getFxRate(from: string, to: string): Promise<number> {
   try {
     await redis.set(cacheKey, rate, { ex: CACHE_TTL_SECONDS });
   } catch (err) {
-    console.error('FX cache write failed (rate still returned, just not cached):', err);
+    console.error('FX cache write failed (rate still returned, just not cached):', safeErrorMessage(err));
   }
 
   return rate;
@@ -55,7 +66,7 @@ async function fetchFromProvider(from: string, to: string): Promise<number> {
       }
     }
   } catch (err) {
-    console.warn(`Primary FX provider failed for ${fromUpper}->${toUpper}:`, err);
+    console.warn(`Primary FX provider failed for ${fromUpper}->${toUpper}:`, safeErrorMessage(err));
   }
 
   // 2. Secondary fallback: fawazahmed0 currency API
@@ -75,7 +86,7 @@ async function fetchFromProvider(from: string, to: string): Promise<number> {
       }
     }
   } catch (err) {
-    console.warn(`Secondary FX provider failed for ${from}->${to}:`, err);
+    console.warn(`Secondary FX provider failed for ${from}->${to}:`, safeErrorMessage(err));
   }
 
   // 3. Static fallback rates to guarantee payments never break even under total provider downtime

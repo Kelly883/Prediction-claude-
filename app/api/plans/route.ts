@@ -14,7 +14,22 @@ export async function GET(req: NextRequest) {
     if (!(await checkRateLimit(defaultLimiter, ip))) {
       return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
     }
-    const plans = await prisma.plan.findMany({ where: { isActive: true } });
+    // Public endpoint: return only the documented, customer-facing plan
+    // fields. Internal pricing metadata (e.g. fxMarkupPercent) and audit
+    // columns must never be exposed just because they exist on the row.
+    const plans = await prisma.plan.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        durationDays: true,
+        priceNGN: true,
+        priceUSDOverride: true,
+        currency: true,
+        accessScope: true,
+        categoryIds: true,
+      },
+    });
     return NextResponse.json(plans);
   } catch (err) {
     return errorResponse(err);

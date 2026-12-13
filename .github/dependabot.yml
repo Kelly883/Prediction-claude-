@@ -8,6 +8,15 @@ updates:
     allow:
       - dependency-type: direct
       - dependency-type: indirect
+    # Supply-chain cooldown: do not open a PR for a brand-new release until it
+    # has existed for a few days, shrinking the window in which a compromised
+    # publish can reach this repo. Security updates remain enabled and are not
+    # suppressed by the cooldown.
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+      semver-minor-days: 5
+      semver-patch-days: 3
 
   - package-ecosystem: github-actions
     directory: /
@@ -15,3 +24,5 @@ updates:
       interval: weekly
       day: monday
     open-pull-request-limit: 5
+    cooldown:
+      default-days: 5

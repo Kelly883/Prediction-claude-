@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { breadcrumbJsonLd } from '@/lib/seo/structured-data';
+import { breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 
 interface Breadcrumb {
   label: string;
@@ -19,7 +19,7 @@ export function Breadcrumbs({ items }: BreadcrumbsProps) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <nav aria-label="Breadcrumb" className="text-sm mb-6" style={{ color: 'var(--chalk-muted)' }}>
         <ol className="flex flex-wrap items-center gap-2">

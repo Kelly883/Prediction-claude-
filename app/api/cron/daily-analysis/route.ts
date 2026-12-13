@@ -1,25 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeStringEqual } from '@/lib/timing-safe';
 import { getRequestId, withRequestId } from '@/lib/request-id';
-import { errorResponse } from '@/lib/rbac';
+import { errorResponse, requireCronSecret } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
 import { runDailyAnalysis } from '@/lib/analysis/run';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-function isAuthorized(req: NextRequest): boolean {
-  const expected = `Bearer ${process.env.CRON_SECRET}`;
-  const header = req.headers.get('authorization');
-  return Boolean(process.env.CRON_SECRET && header && timingSafeStringEqual(header, expected));
-}
-
 async function handle(req: NextRequest): Promise<NextResponse> {
-  if (!isAuthorized(req)) {
-    return withRequestId(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }));
-  }
-
   try {
+    requireCronSecret(req);
+
     let force = false;
     if (req.method === 'POST') {
       try {

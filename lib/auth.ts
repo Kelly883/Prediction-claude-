@@ -12,8 +12,7 @@ function getAccessSecret(): Uint8Array {
 }
 
 function getRefreshSecret(): Uint8Array {
-  const env = getEnv();
-  const secret = env.JWT_REFRESH_SECRET || env.JWT_ACCESS_SECRET;
+  const secret = getEnv().JWT_REFRESH_SECRET;
   if (!secret || secret.length < 32) {
     throw new Error('Missing or undersized JWT secret: JWT_REFRESH_SECRET. Set a value >= 32 characters.');
   }
@@ -60,11 +59,13 @@ function generateJti(): string {
   // Edge-safe: uses Web Crypto instead of Node's `crypto` module, which is
   // unavailable in the Edge Runtime where middleware.ts imports this file.
   const buf = new Uint8Array(16);
-  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
-    globalThis.crypto.getRandomValues(buf);
-  } else {
-    for (let i = 0; i < 16; i++) buf[i] = Math.floor(Math.random() * 256);
+  if (!globalThis.crypto?.getRandomValues) {
+    // Never fall back to Math.random() for a token identifier — a predictable
+    // JTI would weaken refresh-reuse detection. All supported runtimes (Node,
+    // Edge middleware) provide Web Crypto, so failing closed is safe.
+    throw new Error('Secure random source unavailable for refresh token JTI');
   }
+  globalThis.crypto.getRandomValues(buf);
   buf[6] = (buf[6] & 0x0f) | 0x40; // version 4
   buf[8] = (buf[8] & 0x3f) | 0x80; // variant 10xx
   const hex = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
