@@ -20,6 +20,12 @@ function createEmptyInMemoryDb(): Record<string, any[]> {
     CmsSection: [],
     UserSession: [],
     PasswordResetToken: [],
+    EmailVerificationToken: [],
+    TwoFactorRecoveryCode: [],
+    AnalysisRun: [],
+    AnalysisResult: [],
+    AnalysisConfig: [],
+    LeagueConfig: [],
   };
 }
 
@@ -77,6 +83,9 @@ function matchFilter(record: any, where: any): boolean {
         const sub = String(v.contains).toLowerCase();
         if (!str.includes(sub)) return false;
       }
+      if ('has' in v) {
+        if (!Array.isArray(recVal) || !recVal.includes(v.has)) return false;
+      }
     } else {
       if (recVal instanceof Date && val instanceof Date) {
         if (recVal.getTime() !== val.getTime()) return false;
@@ -88,39 +97,75 @@ function matchFilter(record: any, where: any): boolean {
   return true;
 }
 
-function resolveRelations(modelName: string, record: any, include?: any): any {
-  if (!include || !record) return record;
+function resolveRelations(modelName: string, record: any, include?: any, select?: any): any {
+  const relConfig = include || select;
+  if (!relConfig || !record) return record;
   const clone = { ...record };
   const db = globalForPrisma.inMemoryDb!;
 
-  if (include.items && modelName === 'PredictionPost') {
-    clone.items = db.PredictionItem.filter((item) => item.postId === record.id);
+  if (relConfig.items && modelName === 'PredictionPost') {
+    clone.items = (db.PredictionItem || []).filter((item) => item.postId === record.id);
   }
-  if (include.media && modelName === 'PredictionPost') {
-    clone.media = db.MediaAsset.filter((m) => m.postId === record.id);
+  if (relConfig.media && modelName === 'PredictionPost') {
+    clone.media = (db.MediaAsset || []).filter((m) => m.postId === record.id);
   }
-  if (include.plan && modelName === 'Subscription') {
-    clone.plan = db.Plan.find((p) => p.id === record.planId) || null;
+  if (relConfig.analysisResult && modelName === 'PredictionPost') {
+    clone.analysisResult = (db.AnalysisResult || []).find((r) => r.predictionPostId === record.id) || null;
   }
-  if (include.user && (modelName === 'Subscription' || modelName === 'Transaction' || modelName === 'ComplimentaryAccess' || modelName === 'AuditLog')) {
-    clone.user = db.User.find((u) => u.id === (record.userId || record.actorId)) || null;
+  if (relConfig.plan && modelName === 'Subscription') {
+    clone.plan = (db.Plan || []).find((p) => p.id === record.planId) || null;
   }
-  if (include.actor && modelName === 'AuditLog') {
-    clone.actor = db.User.find((u) => u.id === record.actorId) || null;
+  if (relConfig.user && (modelName === 'Subscription' || modelName === 'Transaction' || modelName === 'ComplimentaryAccess' || modelName === 'AuditLog')) {
+    clone.user = (db.User || []).find((u) => u.id === (record.userId || record.actorId)) || null;
   }
-  if (include.post && modelName === 'ComplimentaryAccess') {
-    clone.post = db.PredictionPost.find((p) => p.id === record.postId) || null;
+  if (relConfig.actor && modelName === 'AuditLog') {
+    clone.actor = (db.User || []).find((u) => u.id === record.actorId) || null;
   }
-  if (include.subscriptions && modelName === 'User') {
-    clone.subscriptions = db.Subscription.filter((s) => s.userId === record.id).map((s) =>
-      include.subscriptions?.include ? resolveRelations('Subscription', s, include.subscriptions.include) : s
+  if (relConfig.post && modelName === 'ComplimentaryAccess') {
+    clone.post = (db.PredictionPost || []).find((p) => p.id === record.postId) || null;
+  }
+  if (relConfig.subscriptions && modelName === 'User') {
+    clone.subscriptions = (db.Subscription || []).filter((s) => s.userId === record.id).map((s) =>
+      relConfig.subscriptions?.include ? resolveRelations('Subscription', s, relConfig.subscriptions.include) : s
     );
   }
-  if (include.transactions && modelName === 'User') {
-    clone.transactions = db.Transaction.filter((t) => t.userId === record.id);
+  if (relConfig.transactions && modelName === 'User') {
+    clone.transactions = (db.Transaction || []).filter((t) => t.userId === record.id);
+  }
+  if (relConfig.results && modelName === 'AnalysisRun') {
+    clone.results = (db.AnalysisResult || []).filter((r) => r.runId === record.id);
+  }
+  if (relConfig.run && modelName === 'AnalysisResult') {
+    clone.run = (db.AnalysisRun || []).find((r) => r.id === record.runId) || null;
+  }
+  if (relConfig._count && modelName === 'AnalysisRun') {
+    clone._count = {
+      results: (db.AnalysisResult || []).filter((r) => r.runId === record.id).length,
+    };
   }
 
   return clone;
+}
+
+function stripNestedCreates(data: Record<string, any>) {
+  const clean: Record<string, any> = {};
+  const nested: Array<{ model: string; fkField: string; items: any[] }> = [];
+  for (const [k, v] of Object.entries(data || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && 'create' in v) {
+      if (k === 'emailVerifications') {
+        const items = Array.isArray(v.create) ? v.create : [v.create];
+        nested.push({ model: 'EmailVerificationToken', fkField: 'userId', items });
+        continue;
+      }
+      if (k === 'items') {
+        const items = Array.isArray(v.create) ? v.create : [v.create];
+        nested.push({ model: 'PredictionItem', fkField: 'postId', items });
+        continue;
+      }
+    }
+    clean[k] = v;
+  }
+  return { clean, nested };
 }
 
 function createInMemoryModel(modelName: string) {
@@ -130,40 +175,70 @@ function createInMemoryModel(modelName: string) {
       const list = db[modelName] || [];
       let results = list.filter((r) => matchFilter(r, args.where));
       if (args.orderBy) {
-        const [sortKey, sortDir] = Object.entries(args.orderBy)[0] as [string, any];
+        const orderEntries = Array.isArray(args.orderBy)
+          ? args.orderBy.flatMap((o: any) => Object.entries(o))
+          : Object.entries(args.orderBy);
         results.sort((a, b) => {
-          if (a[sortKey] < b[sortKey]) return sortDir === 'desc' ? 1 : -1;
-          if (a[sortKey] > b[sortKey]) return sortDir === 'desc' ? -1 : 1;
+          for (const [sortKey, sortDir] of orderEntries as [string, any][]) {
+            if (a[sortKey] < b[sortKey]) return sortDir === 'desc' ? 1 : -1;
+            if (a[sortKey] > b[sortKey]) return sortDir === 'desc' ? -1 : 1;
+          }
           return 0;
         });
       }
       if (args.skip) results = results.slice(args.skip);
       if (args.take) results = results.slice(0, args.take);
-      return results.map((r) => resolveRelations(modelName, r, args.include));
+      return results.map((r) => resolveRelations(modelName, r, args.include, args.select));
     },
     findFirst: async (args: any = {}) => {
       const db = globalForPrisma.inMemoryDb!;
       const list = db[modelName] || [];
       const item = list.find((r) => matchFilter(r, args.where));
-      return item ? resolveRelations(modelName, item, args.include) : null;
+      return item ? resolveRelations(modelName, item, args.include, args.select) : null;
+    },
+    findFirstOrThrow: async (args: any = {}) => {
+      const db = globalForPrisma.inMemoryDb!;
+      const list = db[modelName] || [];
+      const item = list.find((r) => matchFilter(r, args.where));
+      if (!item) throw new Error(`Record not found in ${modelName}`);
+      return resolveRelations(modelName, item, args.include, args.select);
     },
     findUnique: async (args: any = {}) => {
       const db = globalForPrisma.inMemoryDb!;
       const list = db[modelName] || [];
       const item = list.find((r) => matchFilter(r, args.where));
-      return item ? resolveRelations(modelName, item, args.include) : null;
+      return item ? resolveRelations(modelName, item, args.include, args.select) : null;
+    },
+    findUniqueOrThrow: async (args: any = {}) => {
+      const db = globalForPrisma.inMemoryDb!;
+      const list = db[modelName] || [];
+      const item = list.find((r) => matchFilter(r, args.where));
+      if (!item) throw new Error(`Record not found in ${modelName}`);
+      return resolveRelations(modelName, item, args.include, args.select);
     },
     create: async (args: any) => {
       const db = globalForPrisma.inMemoryDb!;
       if (!db[modelName]) db[modelName] = [];
+      const { clean, nested } = stripNestedCreates(args.data);
       const newRecord = {
-        id: args.data?.id || `${modelName.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: clean?.id || `${modelName.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         createdAt: new Date(),
         updatedAt: new Date(),
-        ...args.data,
+        ...clean,
       };
       db[modelName].push(newRecord);
-      return resolveRelations(modelName, newRecord, args.include);
+      for (const n of nested) {
+        if (!db[n.model]) db[n.model] = [];
+        for (const item of n.items) {
+          db[n.model].push({
+            id: `${n.model.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            createdAt: new Date(),
+            ...item,
+            [n.fkField]: newRecord.id,
+          });
+        }
+      }
+      return resolveRelations(modelName, newRecord, args.include, args.select);
     },
     createMany: async (args: any) => {
       const db = globalForPrisma.inMemoryDb!;
@@ -184,8 +259,20 @@ function createInMemoryModel(modelName: string) {
       const list = db[modelName] || [];
       const idx = list.findIndex((r) => matchFilter(r, args.where));
       if (idx === -1) throw new Error(`Record not found for update in ${modelName}`);
-      list[idx] = { ...list[idx], ...args.data, updatedAt: new Date() };
-      return resolveRelations(modelName, list[idx], args.include);
+      const { clean, nested } = stripNestedCreates(args.data);
+      list[idx] = { ...list[idx], ...clean, updatedAt: new Date() };
+      for (const n of nested) {
+        if (!db[n.model]) db[n.model] = [];
+        for (const item of n.items) {
+          db[n.model].push({
+            id: `${n.model.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            createdAt: new Date(),
+            ...item,
+            [n.fkField]: list[idx].id,
+          });
+        }
+      }
+      return resolveRelations(modelName, list[idx], args.include, args.select);
     },
     updateMany: async (args: any) => {
       const db = globalForPrisma.inMemoryDb!;
@@ -249,7 +336,13 @@ function createClientWrapper(): any {
   // configured database must fail closed instead of silently returning
   // successful-looking results from the in-memory store.
   const isIsolatedUnitTest =
-    process.env.NODE_ENV === 'test' || process.env.IN_MEMORY_DB === 'true';
+    process.env.NODE_ENV === 'test' ||
+    process.env.IN_MEMORY_DB === 'true' ||
+    (!hasDatabaseUrl && !process.env.VITEST && process.env.PRISMA_FAIL_CLOSED !== 'true');
+
+  if (!hasDatabaseUrl && !process.env.VITEST && process.env.NODE_ENV !== 'test') {
+    console.warn('[AI Studio] DATABASE_URL not configured — using in-memory mock database');
+  }
 
   let realClient: any = null;
   if (hasDatabaseUrl) {
@@ -311,6 +404,12 @@ function createClientWrapper(): any {
         return async () => {};
       }
 
+      if (prop === '$queryRaw' || prop === '$executeRaw') {
+        if (realClient) return realClient[prop]?.bind(realClient);
+        if (!isIsolatedUnitTest) return async () => failClosed();
+        return async () => (prop === '$queryRaw' ? [{ '?column?': 1 }] : 0);
+      }
+
       if (modelCache[prop]) {
         return modelCache[prop];
       }
@@ -330,6 +429,12 @@ function createClientWrapper(): any {
         cmsSection: 'CmsSection',
         userSession: 'UserSession',
         passwordResetToken: 'PasswordResetToken',
+        emailVerificationToken: 'EmailVerificationToken',
+        twoFactorRecoveryCode: 'TwoFactorRecoveryCode',
+        analysisRun: 'AnalysisRun',
+        analysisResult: 'AnalysisResult',
+        analysisConfig: 'AnalysisConfig',
+        leagueConfig: 'LeagueConfig',
       };
 
       const normalizedModel = modelKeyMap[prop] || (prop.charAt(0).toUpperCase() + prop.slice(1));

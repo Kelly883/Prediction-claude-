@@ -25,7 +25,6 @@ const NOW = new Date('2026-11-28T12:00:00.000Z');
 // The exact shape returned by GET /api/public/fixtures.
 const actualFixture = {
   id: 'post-1',
-  title: 'Arsenal vs Chelsea',
   scheduledAt: '2026-11-28T15:00:00.000Z',
   status: 'published',
   matchCount: 1,
@@ -37,7 +36,6 @@ const actualFixture = {
 const yesterdayFixture = {
   ...actualFixture,
   id: 'post-yesterday',
-  title: 'Millwall vs Burnley',
   scheduledAt: '2026-11-27T20:00:00.000Z',
   homeTeam: 'Millwall',
   awayTeam: 'Burnley',
@@ -47,7 +45,6 @@ const yesterdayFixture = {
 const midnightBoundaryFixture = {
   ...actualFixture,
   id: 'post-boundary',
-  title: 'Málaga vs Athletic Club',
   scheduledAt: '2026-11-29T00:00:00.000Z',
   homeTeam: 'Málaga',
   awayTeam: 'Athletic Club',
@@ -146,10 +143,10 @@ describe('MatchdayPreview (real /api/public/fixtures shape)', () => {
 
   it('derives the match count from the fixtures actually displayed (not from per-post item counts)', async () => {
     const four = [
-      { ...actualFixture, id: 'post-a', homeTeam: 'Team A', awayTeam: 'Team B', title: 'Team A vs Team B' },
-      { ...actualFixture, id: 'post-b', homeTeam: 'Team C', awayTeam: 'Team D', title: 'Team C vs Team D' },
-      { ...actualFixture, id: 'post-c', homeTeam: 'Team E', awayTeam: 'Team F', title: 'Team E vs Team F' },
-      { ...actualFixture, id: 'post-d', homeTeam: 'Team G', awayTeam: 'Team H', title: 'Team G vs Team H' },
+      { ...actualFixture, id: 'post-a', homeTeam: 'Team A', awayTeam: 'Team B' },
+      { ...actualFixture, id: 'post-b', homeTeam: 'Team C', awayTeam: 'Team D' },
+      { ...actualFixture, id: 'post-c', homeTeam: 'Team E', awayTeam: 'Team F' },
+      { ...actualFixture, id: 'post-d', homeTeam: 'Team G', awayTeam: 'Team H' },
     ];
     (globalThis as any).fetch = mockFetch(four);
     const view = await mountAsync(<MatchdayPreview />);
@@ -195,8 +192,8 @@ describe('MatchdayPreview (real /api/public/fixtures shape)', () => {
   });
 
   it('sorts match cards by kick-off time, earliest first', async () => {
-    const second = { ...actualFixture, id: 'post-2', title: 'Birmingham vs Bolton', scheduledAt: '2026-11-28T17:00:00.000Z', homeTeam: 'Birmingham', awayTeam: 'Bolton', items: [{ ...actualFixture.items[0], id: 'item-2', homeTeam: 'Birmingham', awayTeam: 'Bolton', kickoffTime: '2026-11-28T17:00:00.000Z', matchDateTime: '2026-11-28T17:00:00.000Z' }] };
-    const third = { ...actualFixture, id: 'post-3', title: 'Everton vs Leicester', scheduledAt: '2026-11-28T19:00:00.000Z', homeTeam: 'Everton', awayTeam: 'Leicester', items: [{ ...actualFixture.items[0], id: 'item-3', homeTeam: 'Everton', awayTeam: 'Leicester', kickoffTime: '2026-11-28T19:00:00.000Z', matchDateTime: '2026-11-28T19:00:00.000Z' }] };
+    const second = { ...actualFixture, id: 'post-2', scheduledAt: '2026-11-28T17:00:00.000Z', homeTeam: 'Birmingham', awayTeam: 'Bolton', items: [{ ...actualFixture.items[0], id: 'item-2', homeTeam: 'Birmingham', awayTeam: 'Bolton', kickoffTime: '2026-11-28T17:00:00.000Z', matchDateTime: '2026-11-28T17:00:00.000Z' }] };
+    const third = { ...actualFixture, id: 'post-3', scheduledAt: '2026-11-28T19:00:00.000Z', homeTeam: 'Everton', awayTeam: 'Leicester', items: [{ ...actualFixture.items[0], id: 'item-3', homeTeam: 'Everton', awayTeam: 'Leicester', kickoffTime: '2026-11-28T19:00:00.000Z', matchDateTime: '2026-11-28T19:00:00.000Z' }] };
     (globalThis as any).fetch = mockFetch([third, actualFixture, second]);
     const view = await mountAsync(<MatchdayPreview />);
     const text = view.container.textContent;

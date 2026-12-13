@@ -38,7 +38,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: `
               if ('serviceWorker' in navigator) {
                 window.addEventListener('load', () => {
-                  navigator.serviceWorker.register('/sw.js').catch(() => {});
+                  const h = window.location.hostname || '';
+                  const isPreview = h === 'localhost' || h === '127.0.0.1' || h.startsWith('ais-dev-') || h.startsWith('ais-pre-') || ${JSON.stringify(process.env.NODE_ENV !== 'production')};
+                  if (isPreview) {
+                    navigator.serviceWorker.getRegistrations().then((regs) => {
+                      regs.forEach((r) => r.unregister());
+                    }).catch(() => {});
+                    if ('caches' in window) {
+                      caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+                    }
+                  } else {
+                    navigator.serviceWorker.register('/sw.js').catch(() => {});
+                  }
                 });
               }
             `,
