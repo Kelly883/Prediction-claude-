@@ -10,18 +10,13 @@ const VERSION_PREFIX = 'v1';
  * Derives a valid 32-byte (256-bit) buffer key from the provided secret.
  * Accepts 64-character hex strings, 32-byte raw/base64 strings, or hashes long strings with SHA-256.
  */
-function deriveKey(secretEnvVarName: string, explicitSecret?: string): Buffer {
-  let secret = explicitSecret ?? process.env[secretEnvVarName] ?? process.env.ENCRYPTION_KEY;
+function deriveKey(secretEnvVarName: string, explicitSecret?: string, opts: { allowLegacyShort?: boolean } = {}): Buffer {
+  const secret = explicitSecret ?? process.env[secretEnvVarName] ?? process.env.ENCRYPTION_KEY;
 
   if (!secret || secret.trim().length === 0) {
-    if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
-      console.warn(`[AI Studio] ${secretEnvVarName} not set — using preview fallback encryption key`);
-      secret = 'ai-studio-preview-fallback-encryption-key-32b';
-    } else {
-      throw new Error(
-        `Encryption key missing: ${secretEnvVarName} (or fallback ENCRYPTION_KEY) is required in environment variables.`,
-      );
-    }
+    throw new Error(
+      `Encryption key missing: ${secretEnvVarName} (or fallback ENCRYPTION_KEY) is required in environment variables.`,
+    );
   }
 
   const trimmed = secret.trim();
@@ -36,15 +31,68 @@ function deriveKey(secretEnvVarName: string, explicitSecret?: string): Buffer {
     return Buffer.from(trimmed, 'utf8');
   }
 
-  // If shorter than 32 characters, reject in production for security, but allow hash derivation if >= 16 chars
-  if (trimmed.length < 16) {
+  // The current (encryption) key must carry at least 256 bits of configured
+  // material: 64 hex chars, a 32-byte value, or a >=32-character secret that
+  // is SHA-256-derived below. Shorter values fail closed so a weak or
+  // placeholder secret can never silently encrypt production data.
+  // Previous (decryption-only) keys keep the legacy >=16 floor so ciphertext
+  // written under an older, shorter secret stays readable during rotation;
+  // operators retire those entries once records have been re-encrypted.
+  const minimumLength = opts.allowLegacyShort ? 16 : 32;
+  if (trimmed.length < minimumLength) {
     throw new Error(
-      `Encryption key for ${secretEnvVarName} is too short (must be at least 16 characters or 64 hex characters).`,
+      `Encryption key for ${secretEnvVarName} is too short (must be at least ${minimumLength} characters or 64 hex characters).`,
     );
   }
 
   // Deterministically hash to 32 bytes using SHA-256
   return crypto.createHash('sha256').update(trimmed).digest();
+}
+
+/**
+ * Builds the ordered list of keys to try for decryption.
+ *
+ * The first candidate is always the current key. Optional previous keys are
+ * read from `<ENV>_PREVIOUS` (comma-separated) and `ENCRYPTION_KEY_PREVIOUS`
+ * so operators can rotate secrets without making existing ciphertext
+ * unreadable. Previous keys are decryption-only — new data is always encrypted
+ * with the current key, and records are naturally re-encrypted on their next
+ * write. Deduplicated so a rotation that reuses a value costs no extra work.
+ */
+function deriveKeyCandidates(secretEnvVarName: string): Buffer[] {
+  const current = process.env[secretEnvVarName] ?? process.env.ENCRYPTION_KEY;
+  const previousRaw = [
+    process.env[`${secretEnvVarName}_PREVIOUS`],
+    process.env.ENCRYPTION_KEY_PREVIOUS,
+  ]
+    .filter((value): value is string => Boolean(value && value.trim()))
+    .flatMap((value) => value.split(','))
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  if (!current || current.trim().length === 0) {
+    throw new Error(
+      `Encryption key missing: ${secretEnvVarName} (or fallback ENCRYPTION_KEY) is required in environment variables.`,
+    );
+  }
+
+  const seen = new Set<string>();
+  const keys: Buffer[] = [];
+  // Current key: strict minimum. Previous keys: legacy tolerance so older
+  // ciphertext remains decryptable during rotation (see deriveKey).
+  const ordered: Array<{ secret: string; allowLegacyShort: boolean }> = [
+    { secret: current, allowLegacyShort: false },
+    ...previousRaw.map((secret) => ({ secret, allowLegacyShort: true })),
+  ];
+  for (const { secret, allowLegacyShort } of ordered) {
+    const key = deriveKey(secretEnvVarName, secret, { allowLegacyShort });
+    const fingerprint = key.toString('hex');
+    if (!seen.has(fingerprint)) {
+      seen.add(fingerprint);
+      keys.push(key);
+    }
+  }
+  return keys;
 }
 
 /**
@@ -56,7 +104,8 @@ export function encrypt(plaintext: string, envVarName: string = 'PAYMENT_TOKEN_E
     throw new Error('encrypt: plaintext must be a string');
   }
 
-  const key = deriveKey(envVarName);
+  // New ciphertext is always written with the current (first) key.
+  const key = deriveKeyCandidates(envVarName)[0];
   const iv = crypto.randomBytes(IV_LENGTH_BYTES);
   const cipher = crypto.createCipheriv(CIPHER_ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH_BYTES });
 
@@ -88,7 +137,6 @@ export function decrypt(ciphertext: string, envVarName: string = 'PAYMENT_TOKEN_
     throw new Error('decrypt: corrupted ciphertext components');
   }
 
-  const key = deriveKey(envVarName);
   const iv = Buffer.from(ivHex, 'hex');
   const authTag = Buffer.from(authTagHex, 'hex');
 
@@ -96,16 +144,22 @@ export function decrypt(ciphertext: string, envVarName: string = 'PAYMENT_TOKEN_
     throw new Error('decrypt: invalid IV or authTag byte length');
   }
 
-  const decipher = crypto.createDecipheriv(CIPHER_ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH_BYTES });
-  decipher.setAuthTag(authTag);
-
-  try {
-    let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    return decrypted;
-  } catch (err) {
-    throw new Error('decrypt: authentication tag verification failed (bad key or tampered ciphertext)');
+  // Try the current key first, then any configured previous keys. A failed
+  // GCM authentication tag simply means "wrong key" (or tampered data); only
+  // after every candidate fails do we report tampering/validation failure.
+  for (const key of deriveKeyCandidates(envVarName)) {
+    try {
+      const decipher = crypto.createDecipheriv(CIPHER_ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH_BYTES });
+      decipher.setAuthTag(authTag);
+      let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
+      decrypted += decipher.final('utf8');
+      return decrypted;
+    } catch {
+      // Try the next key.
+    }
   }
+
+  throw new Error('decrypt: authentication tag verification failed (bad key or tampered ciphertext)');
 }
 
 /**

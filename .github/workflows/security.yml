@@ -17,19 +17,21 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to immutable commit SHAs (tag in trailing comment) so a
+      # compromised or retagged upstream release cannot change what runs here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3.39.6
         with:
           languages: javascript, typescript
           queries: security-and-quality
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v3
+        uses: github/codeql-action/autobuild@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3.39.6
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3.39.6
         with:
           category: "/language:javascript-typescript"
 
@@ -39,8 +41,8 @@ jobs:
     continue-on-error: true
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         with:
           fail-on-severity: high
           allow-licenses: MIT, Apache-2.0, BSD-3-Clause, ISC
@@ -50,13 +52,20 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check secret scanning status
+        # Untrusted/context values are passed through env and expanded by the
+        # shell as data — never interpolated directly into the script text,
+        # which is the GitHub Actions expression-injection sink.
+        env:
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           echo "Checking secret scanning status for repository..."
-          echo "Repository: ${{ github.repository }}"
-          echo "Event: ${{ github.event_name }}"
-          echo "Ref: ${{ github.ref }}"
+          echo "Repository: $REPOSITORY"
+          echo "Event: $EVENT_NAME"
+          echo "Ref: $REF"
           echo ""
           echo "Ensure secret scanning is enabled in repository settings:"
-          echo "https://github.com/${{ github.repository }}/settings/security_analysis"
+          echo "https://github.com/$REPOSITORY/settings/security_analysis"

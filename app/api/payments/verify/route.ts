@@ -40,6 +40,12 @@ export async function POST(req: NextRequest) {
       throw new ApiError(403, 'Not authorized to verify this transaction');
     }
 
+    // The provider must match the one the transaction was created with; otherwise
+    // a caller could probe a reference against the wrong provider's API.
+    if (tx.provider && provider !== tx.provider) {
+      throw new ApiError(400, 'Provider does not match transaction');
+    }
+
     const dbUser = await prisma.user.findUnique({ where: { id: user.sub } });
     if (!dbUser) {
       throw new ApiError(404, 'User not found');

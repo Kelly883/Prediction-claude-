@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { verifyAccessToken, AccessTokenPayload } from './auth';
 import { prisma } from './prisma';
 import { PERMISSIONS, type Permission } from './permissions';
+import { timingSafeStringEqual } from './timing-safe';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -138,11 +139,34 @@ export function hasPermission(user: { role: string; permissions: string[] }, per
   return user.permissions.includes(permission);
 }
 
+/**
+ * Verifies the `Authorization: Bearer <CRON_SECRET>` header used by Vercel
+ * Cron and any operator-triggered invocation. Fails closed (401) when the
+ * server secret is absent, when the header is missing, or when it does not
+ * match — and compares in constant time so the secret cannot be guessed
+ * byte-by-byte. Never rely on route obscurity for scheduled jobs.
+ */
+export function requireCronSecret(req: NextRequest): void {
+  const secret = process.env.CRON_SECRET;
+  const header = req.headers.get('authorization');
+  const expected = secret ? `Bearer ${secret}` : '';
+  if (!secret || !header || !timingSafeStringEqual(header, expected)) {
+    throw new ApiError(401, 'Unauthorized');
+  }
+}
+
 /** Optional auth — used by routes that behave differently for logged-out visitors. */
 export async function optionalUser(req: NextRequest): Promise<AccessTokenPayload | null> {
   const token = req.cookies.get('access_token')?.value;
   if (!token) return null;
-  return verifyAccessToken(token);
+  const payload = await verifyAccessToken(token);
+  if (!payload) return null;
+  const record = await prisma.user.findUnique({
+    where: { id: payload.sub },
+    select: { deletedAt: true },
+  });
+  if (!record || record.deletedAt) return null;
+  return payload;
 }
 
 export function errorResponse(err: unknown): NextResponse {
@@ -153,7 +177,7 @@ export function errorResponse(err: unknown): NextResponse {
     const message = err.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
     return NextResponse.json({ error: message }, { status: 400 });
   }
-  console.error(err);
+  console.error({ message: err instanceof Error ? err.message : String(err), status: 500 });
   return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 }
 

@@ -3,7 +3,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import HowItWorks from '@/components/HowItWorks';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { ORG_JSON_LD, breadcrumbJsonLd } from '@/lib/seo/structured-data';
+import { ORG_JSON_LD, breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 
 export const metadata: Metadata = buildMetadata({
   title: 'How PredictPro Works — Football Predictions in 3 Steps',
@@ -19,8 +19,8 @@ export default function HowItWorksPage() {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(ORG_JSON_LD) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }} />
       <Header />
       <section style={{ padding: '80px 0', background: '#07110F' }}>
         <div className="container">

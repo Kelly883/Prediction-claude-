@@ -12,14 +12,17 @@ export const runtime = 'nodejs';
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const allowed = await checkRateLimit(authLimiter, ip);
+    const { token, newPassword } = PasswordResetConfirmSchema.parse(await req.json());
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const emailIdentifier = `reset:${tokenHash}`;
+
+    // Rate-limit by IP and by reset token (per-account attempt) to prevent
+    // IP-rotation brute-force against a specific user's reset token.
+    const allowed = await checkRateLimit(authLimiter, [ip, emailIdentifier]);
     if (!allowed) {
       return NextResponse.json({ error: 'Too many attempts, try again shortly' }, { status: 429 });
     }
 
-    const { token, newPassword } = PasswordResetConfirmSchema.parse(await req.json());
-
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const record = await prisma.passwordResetToken.findUnique({ where: { tokenHash } });
 
     if (!record || record.usedAt || record.expiresAt < new Date()) {

@@ -87,6 +87,11 @@ export async function initializePayment(
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
   const plan = await prisma.plan.findUniqueOrThrow({ where: { id: planId } });
 
+  // Do not let customers start checkout for a plan an admin has deactivated.
+  if (plan.isActive === false) {
+    throw new ApiError(400, 'This plan is not available for purchase');
+  }
+
   const { amount, currency, fxRateUsed } = await resolvePrice(plan, user.country);
 
   // We generate our own reference and hand it to the provider up front
@@ -161,7 +166,11 @@ export async function resolvePrice(
   plan: { priceNGN: any; priceUSDOverride: any; fxMarkupPercent: any },
   userCountry: string,
 ): Promise<{ amount: number; currency: 'NGN' | 'USD'; fxRateUsed?: number }> {
-  const isNigeria = userCountry === 'NG';
+  // Country may be stored as an ISO code ("NG") by self-registration or as a
+  // full name ("Nigeria") by admin/superadmin creation and legacy rows. Treat
+  // both as Nigeria so those accounts are billed in NGN, not converted USD.
+  const normalizedCountry = (userCountry ?? '').trim().toUpperCase();
+  const isNigeria = normalizedCountry === 'NG' || normalizedCountry === 'NIGERIA';
   if (isNigeria) return { amount: Number(plan.priceNGN), currency: 'NGN' };
 
   if (plan.priceUSDOverride) return { amount: Number(plan.priceUSDOverride), currency: 'USD' };

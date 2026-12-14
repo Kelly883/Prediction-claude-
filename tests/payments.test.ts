@@ -21,6 +21,15 @@ describe('resolvePrice', () => {
     expect(result.fxRateUsed).toBeUndefined();
   });
 
+  it('treats a stored country name ("Nigeria") as Nigeria too', async () => {
+    for (const country of ['Nigeria', 'nigeria', ' Nigeria ']) {
+      const result = await resolvePrice(plan, country);
+      expect(result.currency).toBe('NGN');
+      expect(result.amount).toBe(4500);
+      expect(result.fxRateUsed).toBeUndefined();
+    }
+  });
+
   it('converts to USD via FX rate for non-Nigerian users', async () => {
     const result = await resolvePrice(plan, 'US');
     expect(result.currency).toBe('USD');

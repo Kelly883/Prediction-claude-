@@ -85,30 +85,72 @@ export const POLICY_LIMITERS: Record<RateLimitPolicy, { limiter: Ratelimit; fail
 };
 
 /**
- * Validates and extracts a trustworthy client IP address from request headers.
- * Strips whitespace, validates IPv4/IPv6 format, and prevents arbitrary client spoofing.
+ * Trust boundary for client IP extraction.
+ *
+ * This application is deployed on Vercel, which is a trusted reverse proxy.
+ * Vercel terminates incoming requests, strips client-supplied forwarding
+ * headers, and injects its own sanitized X-Forwarded-For header. The first IP
+ * in X-Forwarded-For is therefore the actual client IP as observed by
+ * Vercel's edge.
+ *
+ * Platform detection: Vercel sets the VERCEL environment variable
+ * automatically (VERCEL=1). This is not a user-configurable trust boundary —
+ * it is detection of the actual deployment platform. When not running on
+ * Vercel (e.g. local development or a non-Vercel deployment), client-supplied
+ * forwarding headers are NOT trusted, and the function falls back to
+ * 127.0.0.1.
+ *
+ * Trust policy:
+ * - On Vercel: only X-Forwarded-For is trusted. X-Real-IP and
+ *   CF-Connecting-IP are never trusted, even as fallbacks — Vercel does not
+ *   guarantee they are sanitized, and CF-Connecting-IP is a Cloudflare header
+ *   not relevant to a Vercel request path.
+ * - Off Vercel: no client-supplied forwarding header is trusted. Per-client
+ *   IP rate limiting intentionally degrades to a single shared bucket
+ *   (127.0.0.1) rather than allowing IP spoofing.
+ *
+ * Deployments outside Vercel must place this application behind a separately
+ * configured trusted reverse proxy that sanitizes forwarding headers. Without
+ * such a proxy, all direct-access requests share one rate-limit bucket: one
+ * user can exhaust the bucket for every other user. This is a documented
+ * operational risk, not a bypass.
+ */
+const IS_TRUSTED_PROXY = process.env.VERCEL === '1';
+
+/**
+ * Extracts a trustworthy client IP address from the request.
+ *
+ * When running on Vercel (trusted proxy), only X-Forwarded-For is read. Its
+ * first address is returned if valid. X-Real-IP and CF-Connecting-IP are
+ * never consulted — they are not part of the verified Vercel header contract
+ * and can be forged by an attacker to select their own rate-limit identity.
+ *
+ * When NOT running on Vercel, client-supplied forwarding headers are never
+ * trusted. The function falls back to 127.0.0.1, which collapses all
+ * direct-access requests into one rate-limit bucket. This is a documented
+ * safe fallback: IP spoofing is preferable to rate-limit bypass.
+ *
+ * Fail-closed behavior of checkRateLimit() is unaffected: if Redis is
+ * unavailable, security-critical limiters still throw 503 regardless of the
+ * IP extraction result.
  */
 export function getClientIp(req: NextRequest): string {
-  // In Next.js / Vercel / Cloud Run behind reverse proxy:
-  // x-forwarded-for contains comma-separated client, proxy1, proxy2...
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const rawIp = forwarded.split(',')[0].trim();
-    if (isValidIp(rawIp)) {
-      return rawIp;
+  if (IS_TRUSTED_PROXY) {
+    // Behind Vercel's trusted proxy: only X-Forwarded-For is trusted.
+    const forwarded = req.headers.get('x-forwarded-for');
+    if (forwarded) {
+      const rawIp = forwarded.split(',')[0].trim();
+      if (isValidIp(rawIp)) {
+        return rawIp;
+      }
     }
+    // Absent or invalid X-Forwarded-For: do NOT fall back to
+    // X-Real-IP or CF-Connecting-IP.
   }
 
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp && isValidIp(realIp)) {
-    return realIp;
-  }
-
-  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
-  if (cfIp && isValidIp(cfIp)) {
-    return cfIp;
-  }
-
+  // Not behind a trusted proxy, or X-Forwarded-For was absent/invalid:
+  // do not trust client-supplied headers.
+  // Documented safe fallback — all direct-access requests share one bucket.
   return '127.0.0.1';
 }
 
