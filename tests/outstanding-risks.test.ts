@@ -50,12 +50,12 @@ describe('production env validation', () => {
   });
 
   it('is a no-op outside production', () => {
-    process.env.NODE_ENV = 'test';
+    (process.env as any).NODE_ENV = 'test';
     expect(() => validateProductionEnv()).not.toThrow();
   });
 
   it('fails fast in production when required config is missing', () => {
-    process.env.NODE_ENV = 'production';
+    (process.env as any).NODE_ENV = 'production';
     process.env.DATABASE_URL = 'postgresql://u:p@localhost:5432/db';
     process.env.JWT_ACCESS_SECRET = 'a'.repeat(40);
     process.env.JWT_REFRESH_SECRET = 'b'.repeat(40);

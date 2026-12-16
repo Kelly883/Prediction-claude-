@@ -45,7 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       throw new ApiError(403, 'Cannot modify another super admin');
     }
 
-    if (role !== undefined && role !== 'admin' && role !== 'user' && role !== 'superadmin') {
+    if (role !== undefined && !['admin', 'user', 'superadmin'].includes(role as string)) {
       throw new ApiError(400, 'Invalid role');
     }
     if (permissions !== undefined && !Array.isArray(permissions)) {
