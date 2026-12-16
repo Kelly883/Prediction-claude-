@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import Logo from '@/components/Logo';
 import { LogOut } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
 
 export default function DashboardHeader({ isAdmin = false }: { isAdmin?: boolean }) {
   const router = useRouter();
@@ -11,7 +12,7 @@ export default function DashboardHeader({ isAdmin = false }: { isAdmin?: boolean
   const inAdmin = pathname.startsWith('/admin');
 
   async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     router.push('/');
     router.refresh();
   }

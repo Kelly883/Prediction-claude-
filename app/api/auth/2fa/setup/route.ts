@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, errorResponse, ApiError } from '@/lib/rbac';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
-import { generateSecret, generateOtpAuthUri } from '@/lib/twofactor';
+import { generateSecret, generateOtpAuthUri, verifyTotpCode } from '@/lib/twofactor';
+import { verifyPassword } from '@/lib/password';
 import { encryptTotpSecret } from '@/lib/encryption';
 import { checkRateLimit, authLimiter, getClientIp } from '@/lib/ratelimit';
 import { writeAudit } from '@/lib/audit';
@@ -31,6 +32,22 @@ export async function POST(req: NextRequest) {
 
     const record = await prisma.user.findUniqueOrThrow({ where: { id: user.sub } });
     if (record.deletedAt) throw new ApiError(403, 'Account has been deactivated');
+
+    // Re-authentication required: a stolen session cookie alone must not be
+    // able to replace the TOTP secret (which silently disabled existing 2FA).
+    const body = await req.json().catch(() => ({}));
+    const { password, code } = body as { password?: string; code?: string };
+    if (!password || !(await verifyPassword(password, record.passwordHash))) {
+      await writeAudit({ actorId: user.sub, action: 'auth.2fa_setup_rejected', metadata: { ip, reason: 'password' } });
+      throw new ApiError(401, 'Current password is required to set up 2FA');
+    }
+    if (record.twoFactorEnabled) {
+      const codeValid = code && record.twoFactorSecret ? verifyTotpCode(record.twoFactorSecret, code) : false;
+      if (!codeValid) {
+        await writeAudit({ actorId: user.sub, action: 'auth.2fa_setup_rejected', metadata: { ip, reason: 'totp' } });
+        throw new ApiError(401, 'Current authenticator code is required to replace 2FA');
+      }
+    }
 
     const secret = generateSecret();
     let encryptedSecret: string;

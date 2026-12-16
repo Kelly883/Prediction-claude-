@@ -1,4 +1,4 @@
-const CACHE_NAME = 'predictpro-v2';
+const CACHE_NAME = 'predictpro-v3';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.svg',
@@ -73,8 +73,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/dashboard/')) {
-    event.respondWith(networkFirst(request));
+  // Never cache authenticated/API responses: they can contain paid
+  // prediction content, booking codes, signed media URLs and watermarked
+  // images that must not survive logout/revocation on a shared device.
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/dashboard/') ||
+    url.pathname.startsWith('/admin/')
+  ) {
     return;
   }
 
@@ -95,20 +101,3 @@ async function staleWhileRevalidate(request) {
   return cachedResponse || fetchPromise;
 }
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE_NAME);
-
-  try {
-    const networkResponse = await fetch(request);
-    if (networkResponse.ok && !networkResponse.redirected) {
-      cache.put(request, networkResponse.clone());
-    }
-    return networkResponse;
-  } catch {
-    const cachedResponse = await cache.match(request);
-    if (cachedResponse) {
-      return cachedResponse;
-    }
-    return new Response('Offline', { status: 503 });
-  }
-}

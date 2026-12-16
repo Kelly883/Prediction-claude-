@@ -202,14 +202,14 @@ function seed(overrides: any = {}) {
 
 async function runCron() {
   const { GET } = await import('@/app/api/cron/renew/route');
-  const req = new Request('http://localhost/api/cron/renew', { headers: { authorization: 'Bearer test_cron_secret' } });
+  const req = new Request('http://localhost/api/cron/renew', { headers: { authorization: 'Bearer test_cron_secret-at-least-32-chars-long' } });
   const res = await GET(req as any);
   return { json: await res.json() };
 }
 
 beforeEach(() => {
   fakeDb = makeFakeDb();
-  process.env.CRON_SECRET = 'test_cron_secret';
+  process.env.CRON_SECRET = 'test_cron_secret-at-least-32-chars-long';
   process.env.RENEWAL_LOCK_TIMEOUT_SECONDS = '900';
   delete process.env.RENEWAL_RECOVERY_INTERVAL_SECONDS;
   chargePz.mockReset().mockResolvedValue({ success: true, raw: { data: { id: 'txn_1' } } });

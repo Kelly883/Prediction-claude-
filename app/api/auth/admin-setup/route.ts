@@ -1,20 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import { checkRateLimit, adminLimiter, getClientIp } from '@/lib/ratelimit';
 import { errorResponse, ApiError } from '@/lib/rbac';
 import { RegisterSchema } from '@/lib/schemas';
-import { issueAccessToken, issueRefreshToken, cookieOptions } from '@/lib/auth';
-import { touchSession } from '@/lib/sessions';
 import { writeAudit } from '@/lib/audit';
 import { timingSafeStringEqual } from '@/lib/timing-safe';
 
 export const runtime = 'nodejs';
 
+/**
+ * Secret-less bootstrap is a local/test convenience only. It must never be
+ * honored in production, even if the env var is accidentally set — otherwise a
+ * single misconfigured deployment would expose anonymous admin creation.
+ */
+function allowBootstrapWithoutSecret(): boolean {
+  return process.env.NODE_ENV !== 'production' && process.env.ALLOW_ADMIN_BOOTSTRAP_WITHOUT_SECRET === 'true';
+}
+
 function verifyBootstrapSecret(req: NextRequest): boolean {
-  const secret = process.env.ADMIN_BOOTSTRAP_SECRET;
+  const rawSecret = process.env.ADMIN_BOOTSTRAP_SECRET;
+  const secret = rawSecret && rawSecret.length >= 32 ? rawSecret : undefined;
   if (!secret) {
-    return process.env.ALLOW_ADMIN_BOOTSTRAP_WITHOUT_SECRET === 'true';
+    return allowBootstrapWithoutSecret();
   }
 
   const headerSecret =
@@ -25,11 +34,20 @@ function verifyBootstrapSecret(req: NextRequest): boolean {
   return timingSafeStringEqual(headerSecret, secret);
 }
 
+function isSerializationFailure(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: string }).code === 'P2034');
+}
+
+const MAX_SETUP_ATTEMPTS = 3;
+
 export async function GET(req: NextRequest) {
   try {
-    const hasSecretConfigured = Boolean(process.env.ADMIN_BOOTSTRAP_SECRET);
+    if (!(await checkRateLimit(adminLimiter, getClientIp(req)))) {
+      return NextResponse.json({ isSetupAvailable: false }, { status: 429 });
+    }
+    const hasSecretConfigured = (process.env.ADMIN_BOOTSTRAP_SECRET?.length ?? 0) >= 32;
 
-    if (!hasSecretConfigured && process.env.ALLOW_ADMIN_BOOTSTRAP_WITHOUT_SECRET !== 'true') {
+    if (!hasSecretConfigured && !allowBootstrapWithoutSecret()) {
       return NextResponse.json({
         isSetupAvailable: false,
         message: 'Public admin setup is disabled. Use operator CLI.',
@@ -74,24 +92,46 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
 
     // ATOMIC CREATION & CONCURRENCY CONTROL:
-    // Run within a Prisma transaction to eliminate race conditions between concurrent requests.
-    const admin = await prisma.$transaction(async (db) => {
-      const existingAdminCount = await db.user.count({ where: { role: 'admin' } });
-      if (existingAdminCount > 0) {
-        throw new ApiError(403, 'Administrator account has already been registered. Initial setup is deactivated.');
-      }
+    // A read-then-write at the default isolation level lets two concurrent
+    // bootstrap requests both observe zero admins and both insert. Serializable
+    // isolation makes PostgreSQL reject the second writer with a P2034
+    // serialization failure, which we retry; the retry then observes the admin
+    // created by the winner and is rejected without creating a second account.
+    let admin: Awaited<ReturnType<typeof prisma.user.create>> | undefined;
+    for (let attempt = 0; attempt < MAX_SETUP_ATTEMPTS; attempt++) {
+      try {
+        admin = await prisma.$transaction(
+          async (db) => {
+            const existingAdminCount = await db.user.count({ where: { role: 'admin' } });
+            if (existingAdminCount > 0) {
+              throw new ApiError(403, 'Administrator account has already been registered. Initial setup is deactivated.');
+            }
 
-      return db.user.create({
-        data: {
-          name,
-          email,
-          phone,
-          passwordHash,
-          country,
-          role: 'admin',
-        },
-      });
-    });
+            return db.user.create({
+              data: {
+                name,
+                email,
+                phone,
+                passwordHash,
+                country,
+                role: 'admin',
+              },
+            });
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+        break;
+      } catch (txErr) {
+        if (isSerializationFailure(txErr) && attempt < MAX_SETUP_ATTEMPTS - 1) {
+          continue;
+        }
+        throw txErr;
+      }
+    }
+
+    if (!admin) {
+      throw new ApiError(503, 'Admin setup could not complete. Please retry.');
+    }
 
     // Do NOT auto-login — require the operator to set a password before
     // issuing a session. The client should redirect to /login after setup.

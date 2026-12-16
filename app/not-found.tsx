@@ -2,7 +2,7 @@ import Link from 'next/link';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { breadcrumbJsonLd } from '@/lib/seo/structured-data';
+import { breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 
 export const metadata = buildMetadata({
   title: 'Page not found — PredictPro',
@@ -21,7 +21,7 @@ export default function NotFoundPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <Header />
       <section className="section" style={{ padding: '80px 0' }}>

@@ -16,12 +16,19 @@ vi.mock('@/lib/emails', () => ({ sendVerificationEmail: mockSendEmail, getAppUrl
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: vi.fn().mockReturnValue('127.0.0.1'),
   normalizeIdentifier: (_type: string, v: string) => v.toLowerCase(),
 }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 function makeRequest(body: any) {
   return new NextRequest('http://localhost:3000/api/auth/resend-verification', {
@@ -69,7 +76,7 @@ describe('POST /api/auth/resend-verification', () => {
     expect(body.emailSent).toBe(true);
   });
 
-  it('returns emailSent false for an already-verified account', async () => {
+  it('does not reveal that an already-verified account exists (no enumeration)', async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: 'user-2', email: 'verified@example.com', emailVerifiedAt: new Date(), deletedAt: null,
     });
@@ -80,10 +87,11 @@ describe('POST /api/auth/resend-verification', () => {
 
     expect(res.status).toBe(200);
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(body.emailSent).toBe(false);
+    expect(body.emailSent).toBe(true);
+    expect(body.message).toMatch(/If an account exists/i);
   });
 
-  it('returns emailSent false for a nonexistent account', async () => {
+  it('does not reveal that a nonexistent account is absent (no enumeration)', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(null);
 
     const { POST } = await import('@/app/api/auth/resend-verification/route');
@@ -92,10 +100,11 @@ describe('POST /api/auth/resend-verification', () => {
 
     expect(res.status).toBe(200);
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(body.emailSent).toBe(false);
+    expect(body.emailSent).toBe(true);
+    expect(body.message).toMatch(/If an account exists/i);
   });
 
-  it('does not send an email for a soft-deleted account', async () => {
+  it('does not send an email for a soft-deleted account and stays non-enumerable', async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: 'user-3', email: 'deleted@example.com', emailVerifiedAt: null, deletedAt: new Date(),
     });
@@ -106,6 +115,6 @@ describe('POST /api/auth/resend-verification', () => {
 
     expect(res.status).toBe(200);
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(body.emailSent).toBe(false);
+    expect(body.emailSent).toBe(true);
   });
 });

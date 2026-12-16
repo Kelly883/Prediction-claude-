@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     if (!verifyTotpCode(pending.encryptedSecret, code)) {
       await writeAudit({
-        actorId: 'bootstrap',
+        actorId: null, // 'bootstrap' is not a User id (FK); action name records the context
         action: 'auth.2fa_failed',
         metadata: { stage: 'bootstrap', email: pending.email, ip },
       });

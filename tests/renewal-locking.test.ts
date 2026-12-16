@@ -167,7 +167,7 @@ vi.mock('@/lib/email', () => ({
 describe('Subscription Auto-Renewal Locking & Concurrency', () => {
   beforeEach(() => {
     fakeDb = makeFakeDb();
-    process.env.CRON_SECRET = 'test_cron_secret';
+    process.env.CRON_SECRET = 'test_cron_secret-at-least-32-chars-long';
     process.env.RENEWAL_LOCK_TIMEOUT_SECONDS = '900'; // 15 mins
   });
 
@@ -195,10 +195,10 @@ describe('Subscription Auto-Renewal Locking & Concurrency', () => {
 
     // Simulate Worker 1 and Worker 2 firing concurrently
     const req1 = new Request('http://localhost/api/cron/renew', {
-      headers: { authorization: 'Bearer test_cron_secret' },
+      headers: { authorization: 'Bearer test_cron_secret-at-least-32-chars-long' },
     });
     const req2 = new Request('http://localhost/api/cron/renew', {
-      headers: { authorization: 'Bearer test_cron_secret' },
+      headers: { authorization: 'Bearer test_cron_secret-at-least-32-chars-long' },
     });
 
     const [res1, res2] = await Promise.all([GET(req1 as any), GET(req2 as any)]);
@@ -244,7 +244,7 @@ describe('Subscription Auto-Renewal Locking & Concurrency', () => {
 
     const { GET } = await import('@/app/api/cron/renew/route');
     const req = new Request('http://localhost/api/cron/renew', {
-      headers: { authorization: 'Bearer test_cron_secret' },
+      headers: { authorization: 'Bearer test_cron_secret-at-least-32-chars-long' },
     });
 
     const res = await GET(req as any);
@@ -281,7 +281,7 @@ describe('Subscription Auto-Renewal Locking & Concurrency', () => {
 
     const { GET } = await import('@/app/api/cron/renew/route');
     const req = new Request('http://localhost/api/cron/renew', {
-      headers: { authorization: 'Bearer test_cron_secret' },
+      headers: { authorization: 'Bearer test_cron_secret-at-least-32-chars-long' },
     });
 
     const res = await GET(req as any);

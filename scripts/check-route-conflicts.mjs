@@ -10,7 +10,18 @@
 // Wired into CI (ci.yml) as a required step before the build.
 
 import { readdirSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, resolve, sep } from 'path';
+
+// Defense-in-depth: every path this script touches must stay inside the
+// resolved app root. Directory entries come from the local filesystem (not
+// user input), but resolving + containment keeps a stray symlink or `..`
+// segment from ever causing reads outside the repo's app/ tree.
+const APP_ROOT = resolve('app');
+
+function isInsideAppRoot(candidate) {
+  const resolved = resolve(candidate);
+  return resolved === APP_ROOT || resolved.startsWith(APP_ROOT + sep);
+}
 
 function findDynamicDirs(dir, results = new Map()) {
   let entries;
@@ -24,6 +35,7 @@ function findDynamicDirs(dir, results = new Map()) {
   for (const entry of entries) {
     if (entry === 'node_modules' || entry.startsWith('.')) continue;
     const full = join(dir, entry);
+    if (!isInsideAppRoot(full)) continue;
     if (!statSync(full).isDirectory()) continue;
 
     if (entry.startsWith('[') && entry.endsWith(']')) {

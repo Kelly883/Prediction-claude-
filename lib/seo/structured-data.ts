@@ -16,6 +16,25 @@ export const WEBSITE_JSON_LD = {
   description: 'Football prediction subscriptions with real booking codes',
 };
 
+/**
+ * Serializes structured data for safe embedding inside a `<script type=
+ * "application/ld+json">` element.
+ *
+ * `JSON.stringify` alone is NOT safe for HTML script context: a value
+ * containing `</script>` (or `<!--`) terminates the script element and lets a
+ * subsequent payload execute. Escaping `<`, `>`, `&` and the U+2028/U+2029
+ * line separators keeps the JSON valid while making element breakout
+ * impossible. Use this for every JSON-LD `dangerouslySetInnerHTML`.
+ */
+export function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function breadcrumbJsonLd(items: { name: string; href: string }[]) {
   return {
     '@context': 'https://schema.org',

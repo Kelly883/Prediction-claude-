@@ -4,7 +4,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { prisma } from '@/lib/prisma';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { breadcrumbJsonLd } from '@/lib/seo/structured-data';
+import { breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 import { addUtcDays, dailyPostQuery, selectPublicItemsForDay, utcDayBounds } from '@/lib/predictions/daily';
 
 export const metadata: Metadata = buildMetadata({
@@ -39,7 +39,7 @@ export default async function TomorrowPredictionsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <Header />
       <section className="section" style={{ paddingBottom: 56 }}>

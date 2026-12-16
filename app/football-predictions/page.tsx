@@ -2,7 +2,7 @@ import Link from 'next/link';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { breadcrumbJsonLd, ORG_JSON_LD } from '@/lib/seo/structured-data';
+import { breadcrumbJsonLd, ORG_JSON_LD, serializeJsonLd } from '@/lib/seo/structured-data';
 
 export const metadata = buildMetadata({
   title: 'Football Predictions — PredictPro',
@@ -110,11 +110,11 @@ export default function FootballPredictionsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(ORG_JSON_LD) }}
       />
       <Header />
       <section className="section" style={{ paddingBottom: 56 }}>

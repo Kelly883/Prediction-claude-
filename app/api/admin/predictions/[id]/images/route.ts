@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission, errorResponse, ApiError } from '@/lib/rbac';
 import { PERMISSIONS } from '@/lib/permissions';
-import { uploadMedia } from '@/lib/media';
+import { uploadMedia, MAX_IMAGE_UPLOAD_BYTES } from '@/lib/media';
 import { writeAudit } from '@/lib/audit';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit, adminLimiter, getClientIp } from '@/lib/ratelimit';
@@ -41,22 +41,35 @@ export async function POST(
       );
     }
 
+    // Reject oversized bodies before buffering the multipart payload.
+    const contentLength = Number(req.headers.get('content-length') ?? 0);
+    if (contentLength > MAX_IMAGE_UPLOAD_BYTES + 512 * 1024) {
+      throw new ApiError(413, 'Image file is too large.');
+    }
+
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
     if (!file) {
       throw new ApiError(400, 'Image file is required.');
     }
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+      throw new ApiError(413, 'Image file is too large.');
+    }
+
+    // Validate optional post updates BEFORE persisting the asset, so a
+    // validation failure cannot leave an image live under old visibility.
+    const visibility = formData.get('visibility') as string | null;
+    const planIdsRaw = formData.get('planIds') as string | null;
+    const updateData = visibility || planIdsRaw
+      ? UpdatePredictionSchema.parse({
+          visibility: visibility || undefined,
+          planIds: planIdsRaw ? planIdsRaw.split(',').filter(Boolean) : undefined,
+        })
+      : null;
 
     const asset = await uploadMedia(postId, file);
 
-    // Optionally update post plan assignment during image upload
-    const visibility = formData.get('visibility') as string | null;
-    const planIdsRaw = formData.get('planIds') as string | null;
-    if (visibility || planIdsRaw) {
-      const updateData = UpdatePredictionSchema.parse({
-        visibility: visibility || undefined,
-        planIds: planIdsRaw ? planIdsRaw.split(',').filter(Boolean) : undefined,
-      });
+    if (updateData) {
       await prisma.predictionPost.update({
         where: { id: postId },
         data: {

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSameOrigin } from '@/lib/csrf';
 import { prisma } from '@/lib/prisma';
 import { issueAccessToken, issueRefreshToken, issueTwoFactorChallengeToken, cookieOptions } from '@/lib/auth';
-import { verifyPassword, hashPassword } from '@/lib/password';
+import { verifyPassword, verifyPasswordDummy, hashPassword } from '@/lib/password';
 import { checkRateLimit, authLimiter, getClientIp, normalizeIdentifier } from '@/lib/ratelimit';
 import { errorResponse, ApiError } from '@/lib/rbac';
 import { touchSession, getDistinctDeviceCount, isAnomalous } from '@/lib/sessions';
@@ -25,6 +26,7 @@ function isLocked(lockedUntil: Date | null): boolean {
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
   try {
+    requireSameOrigin(req);
     const rawBody = await req.json();
     const { email, password } = LoginSchema.parse(rawBody);
 
@@ -42,37 +44,24 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
 
-    if (user?.deletedAt) {
-      await writeAudit({
-        actorId: user.id,
-        action: 'auth.login_soft_deleted',
-        metadata: { requestId, ip, emailNormalized: normalizedEmail },
-      });
-      throw new ApiError(403, 'Account has been deactivated');
-    }
-
-    if (user && isLocked(user.lockedUntil)) {
-      await writeAudit({
-        actorId: user.id,
-        action: 'auth.login_locked',
-        metadata: { requestId, ip, emailNormalized: normalizedEmail, lockedUntil: user.lockedUntil?.toISOString() },
-      });
-      return withRequestId(req, NextResponse.json(
-        { error: `Account locked due to too many failed attempts. Try again later.` },
-        { status: 403 }
-      ));
-    }
-
-    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    const passwordValid = user
+      ? await verifyPassword(password, user.passwordHash)
+      : await verifyPasswordDummy(password);
+    if (!user || !passwordValid) {
       if (user) {
-        const newAttempts = user.failedLoginAttempts + 1;
-        const updates: any = { failedLoginAttempts: newAttempts };
-
-        if (newAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
-          updates.lockedUntil = new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000);
+        // Atomic increment so concurrent attempts cannot under-count and
+        // slip past the lockout threshold.
+        const updated = await prisma.user.update({
+          where: { id: user.id },
+          data: { failedLoginAttempts: { increment: 1 } },
+          select: { failedLoginAttempts: true },
+        });
+        if (updated.failedLoginAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+          await prisma.user.update({
+            where: { id: user.id },
+            data: { lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000) },
+          });
         }
-
-        await prisma.user.update({ where: { id: user.id }, data: updates });
       }
 
       await writeAudit({
@@ -83,11 +72,33 @@ export async function POST(req: NextRequest) {
       throw new ApiError(401, 'Invalid credentials');
     }
 
+    // Deleted/locked state is revealed only after a correct password, so
+    // unauthenticated callers cannot enumerate account state.
+    if (user.deletedAt) {
+      await writeAudit({ actorId: user.id, action: 'auth.login_soft_deleted', metadata: { requestId, ip, emailNormalized: normalizedEmail } });
+      throw new ApiError(403, 'Account has been deactivated');
+    }
+    if (isLocked(user.lockedUntil)) {
+      await writeAudit({ actorId: user.id, action: 'auth.login_locked', metadata: { requestId, ip, emailNormalized: normalizedEmail, lockedUntil: user.lockedUntil?.toISOString() } });
+      return withRequestId(req, NextResponse.json(
+        { error: 'Account locked due to too many failed attempts. Try again later.' },
+        { status: 403 }
+      ));
+    }
+
     // Reset lockout state on successful authentication
     await prisma.user.update({
       where: { id: user.id },
       data: { failedLoginAttempts: 0, lockedUntil: null },
     });
+
+    // 2FA is checked BEFORE the unverified-email branch: previously an
+    // account with 2FA enabled but emailVerifiedAt=null (e.g. admin-created
+    // accounts) received a full session with the password alone.
+    if (user.twoFactorEnabled) {
+      const challengeToken = await issueTwoFactorChallengeToken(user.id);
+      return withRequestId(req, NextResponse.json({ requiresTwoFactor: true, challengeToken }));
+    }
 
     if (!user.emailVerifiedAt) {
       await writeAudit({
@@ -119,12 +130,14 @@ export async function POST(req: NextRequest) {
         console.error('Failed to send verification email on login', emailErr);
       }
 
-      const accessToken = await issueAccessToken({ sub: user.id, role: user.role });
-      const refreshToken = await issueRefreshToken(user.id, user.tokenVersion);
-      const res = withRequestId(req, NextResponse.json({ id: user.id, email: user.email, role: user.role, emailVerified: false, verificationEmailSent }));
-      res.cookies.set('access_token', accessToken, cookieOptions(15 * 60));
-      res.cookies.set('refresh_token', refreshToken, cookieOptions(7 * 24 * 60 * 60));
-      return res;
+      // No session is issued until the email is verified: an unverified
+      // account previously received full access/refresh tokens.
+      return withRequestId(req, NextResponse.json({
+        emailVerified: false,
+        requiresEmailVerification: true,
+        verificationEmailSent,
+        message: 'Please verify your email before logging in. A verification link has been sent.',
+      }));
     }
 
     // Password rehash: if the stored hash was created with a lower cost factor,
@@ -138,15 +151,7 @@ export async function POST(req: NextRequest) {
       await prisma.user.update({ where: { id: user.id }, data: { passwordHash: newHash } });
     }
 
-    // Step 1 of 2 for accounts with 2FA enabled: don't issue real session
-    // tokens yet, just a short-lived challenge token identifying who's
-    // completing the second step at /api/auth/2fa/login-verify.
-    if (user.twoFactorEnabled) {
-      const challengeToken = await issueTwoFactorChallengeToken(user.id);
-      return withRequestId(req, NextResponse.json({ requiresTwoFactor: true, challengeToken }));
-    }
-
-    const accessToken = await issueAccessToken({ sub: user.id, role: user.role });
+    const accessToken = await issueAccessToken({ sub: user.id, role: user.role, tv: user.tokenVersion });
     const refreshToken = await issueRefreshToken(user.id, user.tokenVersion);
 
     await touchSession(user.id, req);

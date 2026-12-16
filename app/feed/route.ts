@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
 import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/seo/metadata';
 
@@ -7,14 +8,17 @@ export const revalidate = 3600;
 
 function escapeXml(str: string): string {
   return str
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!(await checkRateLimit(publicLimiter, [getClientIp(req)]))) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+  }
   const baseUrl = getBaseUrl();
   
   const posts = await prisma.predictionPost.findMany({

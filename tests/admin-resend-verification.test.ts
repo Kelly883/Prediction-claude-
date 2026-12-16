@@ -10,7 +10,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: mockPrisma }));
 const mockSendEmail = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/email', () => ({ sendAdminVerificationEmail: mockSendEmail, getAppUrl: vi.fn(() => 'http://localhost:3000') }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 vi.mock('@/lib/rbac', async () => {
   const actual = await vi.importActual<any>('@/lib/rbac');

@@ -11,7 +11,7 @@ import SubscriptionCTA from '@/components/SubscriptionCTA';
 import { getPublishedTipCount } from '@/lib/stats';
 import { getCmsSections } from '@/lib/cms';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { ORG_JSON_LD, WEBSITE_JSON_LD, breadcrumbJsonLd } from '@/lib/seo/structured-data';
+import { ORG_JSON_LD, WEBSITE_JSON_LD, breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 
 export const metadata: Metadata = {
   ...buildMetadata({
@@ -44,9 +44,9 @@ export default async function HomePage() {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_JSON_LD) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(ORG_JSON_LD) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(WEBSITE_JSON_LD) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }} />
 
       <Header />
 

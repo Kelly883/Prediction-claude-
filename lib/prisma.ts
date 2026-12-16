@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import crypto from 'crypto';
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: any;
@@ -221,7 +222,7 @@ function createInMemoryModel(modelName: string) {
       if (!db[modelName]) db[modelName] = [];
       const { clean, nested } = stripNestedCreates(args.data);
       const newRecord = {
-        id: clean?.id || `${modelName.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: clean?.id || `${modelName.toLowerCase()}-${crypto.randomUUID()}`,
         createdAt: new Date(),
         updatedAt: new Date(),
         ...clean,
@@ -231,7 +232,7 @@ function createInMemoryModel(modelName: string) {
         if (!db[n.model]) db[n.model] = [];
         for (const item of n.items) {
           db[n.model].push({
-            id: `${n.model.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            id: `${n.model.toLowerCase()}-${crypto.randomUUID()}`,
             createdAt: new Date(),
             ...item,
             [n.fkField]: newRecord.id,
@@ -246,7 +247,7 @@ function createInMemoryModel(modelName: string) {
       const dataList = Array.isArray(args.data) ? args.data : [args.data];
       for (const item of dataList) {
         db[modelName].push({
-          id: item.id || `${modelName.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: item.id || `${modelName.toLowerCase()}-${crypto.randomUUID()}`,
           createdAt: new Date(),
           updatedAt: new Date(),
           ...item,
@@ -265,7 +266,7 @@ function createInMemoryModel(modelName: string) {
         if (!db[n.model]) db[n.model] = [];
         for (const item of n.items) {
           db[n.model].push({
-            id: `${n.model.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            id: `${n.model.toLowerCase()}-${crypto.randomUUID()}`,
             createdAt: new Date(),
             ...item,
             [n.fkField]: list[idx].id,
@@ -316,7 +317,7 @@ function createInMemoryModel(modelName: string) {
         return resolveRelations(modelName, list[idx], args.include);
       } else {
         const newRecord = {
-          id: `${modelName.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: `${modelName.toLowerCase()}-${crypto.randomUUID()}`,
           createdAt: new Date(),
           updatedAt: new Date(),
           ...args.create,
@@ -335,14 +336,12 @@ function createClientWrapper(): any {
   // runs that do not configure DATABASE_URL. Every other environment without a
   // configured database must fail closed instead of silently returning
   // successful-looking results from the in-memory store.
+  // Never in production: a missing/typo'd DATABASE_URL must fail closed,
+  // not silently serve from per-instance ephemeral memory while health
+  // checks report the database as OK.
   const isIsolatedUnitTest =
-    process.env.NODE_ENV === 'test' ||
-    process.env.IN_MEMORY_DB === 'true' ||
-    (!hasDatabaseUrl && !process.env.VITEST && process.env.PRISMA_FAIL_CLOSED !== 'true');
-
-  if (!hasDatabaseUrl && !process.env.VITEST && process.env.NODE_ENV !== 'test') {
-    console.warn('[AI Studio] DATABASE_URL not configured — using in-memory mock database');
-  }
+    process.env.NODE_ENV !== 'production' &&
+    (process.env.NODE_ENV === 'test' || process.env.IN_MEMORY_DB === 'true');
 
   let realClient: any = null;
   if (hasDatabaseUrl) {

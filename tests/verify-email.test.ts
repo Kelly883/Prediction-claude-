@@ -9,10 +9,17 @@ const mockPrisma = vi.hoisted(() => ({
 
 vi.mock('@/lib/prisma', () => ({ prisma: mockPrisma }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: () => '127.0.0.1',
 }));
@@ -30,7 +37,7 @@ describe('POST /api/auth/verify-email', () => {
     mockPrisma.$transaction.mockImplementation(async (fn: any) => fn(mockPrisma));
   });
 
-  it('returns email for expired tokens so the frontend can preseed the resend form', async () => {
+  it('does not echo the account email for expired tokens (enumeration hardening)', async () => {
     const now = new Date();
     mockPrisma.emailVerificationToken.findUnique.mockResolvedValue({
       id: 'tok-1',
@@ -51,10 +58,10 @@ describe('POST /api/auth/verify-email', () => {
 
     expect(res.status).toBe(400);
     expect(body.reason).toBe('expired');
-    expect(body.email).toBe('expired@example.com');
+    expect(body.email).toBeUndefined();
   });
 
-  it('returns email for used tokens so the frontend can preseed the resend form', async () => {
+  it('does not echo the account email for used tokens (enumeration hardening)', async () => {
     mockPrisma.emailVerificationToken.findUnique.mockResolvedValue({
       id: 'tok-1',
       userId: 'user-1',
@@ -74,7 +81,7 @@ describe('POST /api/auth/verify-email', () => {
 
     expect(res.status).toBe(400);
     expect(body.reason).toBe('already_used');
-    expect(body.email).toBe('used@example.com');
+    expect(body.email).toBeUndefined();
   });
 
   it('returns no email for truly unknown tokens', async () => {
@@ -86,10 +93,10 @@ describe('POST /api/auth/verify-email', () => {
 
     expect(res.status).toBe(400);
     expect(body.reason).toBe('token_not_found');
-    expect(body.email).toBeNull();
+    expect(body.email).toBeUndefined();
   });
 
-  it('returns account_deleted for a token tied to a soft-deleted account', async () => {
+  it('genericizes the failure for a token tied to a soft-deleted account', async () => {
     mockPrisma.emailVerificationToken.findUnique.mockResolvedValue({
       id: 'tok-1',
       userId: 'user-1',
@@ -108,7 +115,7 @@ describe('POST /api/auth/verify-email', () => {
     const body = await res.json();
 
     expect(res.status).toBe(400);
-    expect(body.reason).toBe('account_deleted');
-    expect(body.email).toBe('deleted@example.com');
+    expect(body.reason).toBe('invalid');
+    expect(body.email).toBeUndefined();
   });
 });

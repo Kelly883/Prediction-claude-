@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   admin: { sub: 'superadmin-1', role: 'superadmin' },
   requireAnalysisAdmin: vi.fn(),
   runDailyAnalysis: vi.fn(),
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
   analysisResult: {
     findMany: vi.fn(),
     count: vi.fn(),

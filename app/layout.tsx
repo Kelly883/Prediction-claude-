@@ -2,6 +2,7 @@ import type { Viewport, Metadata } from 'next';
 import './globals.css';
 import { display, body, mono } from './fonts';
 import { buildMetadata } from '@/lib/seo/metadata';
+import ServiceWorkerRegistration from '@/components/ServiceWorkerRegistration';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -33,28 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         {children}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', () => {
-                  const h = window.location.hostname || '';
-                  const isPreview = h === 'localhost' || h === '127.0.0.1' || h.startsWith('ais-dev-') || h.startsWith('ais-pre-') || ${JSON.stringify(process.env.NODE_ENV !== 'production')};
-                  if (isPreview) {
-                    navigator.serviceWorker.getRegistrations().then((regs) => {
-                      regs.forEach((r) => r.unregister());
-                    }).catch(() => {});
-                    if ('caches' in window) {
-                      caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
-                    }
-                  } else {
-                    navigator.serviceWorker.register('/sw.js').catch(() => {});
-                  }
-                });
-              }
-            `,
-          }}
-        />
+        <ServiceWorkerRegistration />
       </body>
     </html>
   );

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSameOrigin } from '@/lib/csrf';
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import { checkRateLimit, authLimiter, getClientIp, normalizeIdentifier } from '@/lib/ratelimit';
@@ -12,6 +13,7 @@ export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
   try {
+    requireSameOrigin(req);
     const rawBody = await req.json();
     const { name, email, phone, password, country } = RegisterSchema.parse(rawBody);
 
@@ -29,7 +31,9 @@ export async function POST(req: NextRequest) {
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h TTL
 
-    const user = await prisma.user.create({
+    let user;
+    try {
+      user = await prisma.user.create({
       data: {
         name,
         email: normalizedEmail,
@@ -45,7 +49,18 @@ export async function POST(req: NextRequest) {
         },
       },
       select: { id: true, name: true, email: true },
-    });
+      });
+    } catch (err: any) {
+      // Duplicate email must be indistinguishable from success (enumeration).
+      if (err?.code === 'P2002') {
+        return NextResponse.json({
+          email: normalizedEmail,
+          emailSent: true,
+          message: 'If this email can be registered, a verification link has been sent.',
+        });
+      }
+      throw err;
+    }
 
     await writeAudit({
       action: 'auth.register',
@@ -70,16 +85,6 @@ export async function POST(req: NextRequest) {
         targetId: user.id,
         metadata: { email: normalizedEmail, error: emailErr instanceof Error ? emailErr.message : 'unknown' },
       });
-      if (process.env.NODE_ENV !== 'production') {
-        return NextResponse.json({
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          emailSent: true,
-          message: 'Account created (dev mode). Verify with the link below.',
-          devVerificationUrl: verificationUrl,
-        });
-      }
     }
 
     return NextResponse.json({

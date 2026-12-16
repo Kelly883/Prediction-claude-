@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSameOrigin } from '@/lib/csrf';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit, authLimiter, getClientIp } from '@/lib/ratelimit';
 import { errorResponse, ApiError } from '@/lib/rbac';
@@ -9,6 +10,7 @@ export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
   try {
+    requireSameOrigin(req);
     const ip = getClientIp(req);
     const allowed = await checkRateLimit(authLimiter, ip);
     if (!allowed) {
@@ -25,24 +27,21 @@ export async function POST(req: NextRequest) {
 
     if (!record || record.usedAt || record.expiresAt < new Date()) {
       const reason = !record ? 'token_not_found' : record.usedAt ? 'already_used' : 'expired';
-      const user = record ? await prisma.user.findUnique({ where: { id: record.userId }, select: { email: true, deletedAt: true } }) : null;
-      if (user?.deletedAt) {
-        await writeAudit({
-          action: 'auth.email_verification_failed',
-          targetId: record?.userId,
-          metadata: { reason: 'account_deleted' },
-        });
-        return NextResponse.json({ error: 'Invalid verification token', reason: 'account_deleted' }, { status: 400 });
-      }
+      const user = record ? await prisma.user.findUnique({ where: { id: record.userId }, select: { deletedAt: true } }) : null;
+      // The response must never echo the account email or distinguish
+      // deleted-account state to an unauthenticated caller: anyone holding
+      // an old/expired link would otherwise learn which address (and
+      // whether the account still exists) it was issued to. The granular
+      // reason stays in the server-side audit trail only.
+      const failureReason = user?.deletedAt ? 'account_deleted' : reason;
       await writeAudit({
         action: 'auth.email_verification_failed',
         targetId: record?.userId,
-        metadata: { reason },
+        metadata: { reason: failureReason },
       });
       return NextResponse.json({
         error: reason === 'expired' ? 'This verification link has expired.' : 'Invalid or already used verification token',
         reason,
-        email: user?.email ?? null,
       }, { status: 400 });
     }
 
@@ -55,8 +54,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({
         error: 'Invalid verification token',
-        reason: user?.deletedAt ? 'account_deleted' : 'user_not_found',
-        email: user?.email ?? null,
+        reason: 'invalid',
       }, { status: 400 });
     }
 
@@ -65,13 +63,16 @@ export async function POST(req: NextRequest) {
     }
 
     await prisma.$transaction(async (db) => {
+      const claimed = await db.emailVerificationToken.updateMany({
+        where: { id: record.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new ApiError(400, 'Invalid or already used verification token');
+      }
       await db.user.update({
         where: { id: record.userId },
         data: { emailVerifiedAt: new Date() },
-      });
-      await db.emailVerificationToken.update({
-        where: { id: record.id },
-        data: { usedAt: new Date() },
       });
     });
 

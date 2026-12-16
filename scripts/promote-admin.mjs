@@ -14,6 +14,10 @@
 import { PrismaClient } from '@prisma/client';
 
 const email = process.argv[2];
+if (process.env.NODE_ENV === 'production' && process.env.CONFIRM_PROMOTE_ADMIN !== 'yes') {
+  console.error('Refusing to promote in production without CONFIRM_PROMOTE_ADMIN=yes');
+  process.exit(1);
+}
 if (!email) {
   console.error('Usage: node scripts/promote-admin.mjs <email>');
   process.exit(1);

@@ -59,13 +59,19 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   adminLimiter: {},
   getClientIp: () => '127.0.0.1',
   normalizeIdentifier: (_type: string, v: string) => v,
 }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 vi.mock('@/lib/rbac', async (importOriginal) => {
   const actual: any = await importOriginal();

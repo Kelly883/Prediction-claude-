@@ -3,6 +3,7 @@ import { verifyPaystackSignature, handleVerifiedWebhook } from '@/lib/payments';
 import { extractReusableAuthorization } from '@/lib/providers/paystack';
 import { errorResponse } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
+import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
 import { getRequestId } from '@/lib/request-id';
 
 export const runtime = 'nodejs';
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
     const signature = req.headers.get('x-paystack-signature');
 
     if (!verifyPaystackSignature(rawBody, signature)) {
-      await writeAudit({
+      if (await checkRateLimit(publicLimiter, [getClientIp(req), 'webhook-rejected'])) await writeAudit({
         action: 'payment.webhook_rejected',
         metadata: { provider: 'paystack', reason: 'invalid_signature', requestId },
       });

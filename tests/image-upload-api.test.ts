@@ -25,6 +25,9 @@ vi.mock('@/lib/rbac', async (importOriginal) => {
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
   getClientIp: () => '127.0.0.1',
   adminLimiter: {},
   authLimiter: {},

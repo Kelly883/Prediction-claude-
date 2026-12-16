@@ -7,6 +7,7 @@ import { paystackVerifyTransaction } from '@/lib/providers/paystack';
 import { flutterwaveVerifyTransaction } from '@/lib/providers/flutterwave';
 import { getRequestId } from '@/lib/request-id';
 import { writeAudit } from '@/lib/audit';
+import { checkRateLimit, paymentLimiter, getClientIp } from '@/lib/ratelimit';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,11 @@ export async function POST(req: NextRequest) {
     requireSameOrigin(req);
     requireCsrf(req);
     const user = await requireUser(req);
+    // Live provider verification per request: rate-limit to prevent
+    // hammering provider APIs / probing references.
+    if (!(await checkRateLimit(paymentLimiter, [getClientIp(req), `user:${user.sub}`]))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
     const body = await req.json();
     const { reference, provider } = body;
 
@@ -40,6 +46,12 @@ export async function POST(req: NextRequest) {
       throw new ApiError(403, 'Not authorized to verify this transaction');
     }
 
+    // The provider must match the one the transaction was created with; otherwise
+    // a caller could probe a reference against the wrong provider's API.
+    if (tx.provider && provider !== tx.provider) {
+      throw new ApiError(400, 'Provider does not match transaction');
+    }
+
     const dbUser = await prisma.user.findUnique({ where: { id: user.sub } });
     if (!dbUser) {
       throw new ApiError(404, 'User not found');
@@ -51,10 +63,6 @@ export async function POST(req: NextRequest) {
 
     if (tx.status === 'failed' || tx.status === 'cancelled') {
       throw new ApiError(400, `Transaction already marked as ${tx.status}. Please contact support if you were charged.`);
-    }
-
-    if (tx.provider && provider !== tx.provider) {
-      throw new ApiError(400, 'Provider does not match this transaction');
     }
 
     let verification: { verified: boolean; conclusive?: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; reusableAuthorization?: string | null; providerTransactionId?: string | null; raw: unknown };

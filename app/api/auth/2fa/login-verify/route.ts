@@ -11,17 +11,19 @@ import crypto from 'crypto';
 export const runtime = 'nodejs';
 
 async function verifyRecoveryCode(userId: string, rawCode: string): Promise<boolean> {
-  const codeHash = crypto.createHash('sha256').update(rawCode.toUpperCase()).digest('hex');
+  const normalized = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const codeHash = crypto.createHash('sha256').update(normalized).digest('hex');
   const record = await prisma.twoFactorRecoveryCode.findFirst({
     where: { userId, codeHash, usedAt: null },
   });
   if (!record) return false;
 
-  await prisma.twoFactorRecoveryCode.update({
-    where: { id: record.id },
+  // Atomic single-use claim: concurrent submissions cannot both succeed.
+  const claimed = await prisma.twoFactorRecoveryCode.updateMany({
+    where: { id: record.id, usedAt: null },
     data: { usedAt: new Date() },
   });
-  return true;
+  return claimed.count === 1;
 }
 
 /** Step 2 of login for 2FA-enabled accounts — exchanges challengeToken + a valid TOTP code or recovery code for real session cookies. */
@@ -39,6 +41,8 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUniqueOrThrow({ where: { id: challenge.sub } });
     if (user.deletedAt) throw new ApiError(403, 'Account has been deactivated');
+    if (!user.twoFactorEnabled) throw new ApiError(400, '2FA is not enabled on this account');
+    if (!user.emailVerifiedAt) throw new ApiError(403, 'Please verify your email before logging in');
 
     let valid = false;
     let method = 'totp';
@@ -55,8 +59,8 @@ export async function POST(req: NextRequest) {
       throw new ApiError(400, 'Invalid code');
     }
 
-    const accessToken = await issueAccessToken({ sub: user.id, role: user.role });
-    const refreshToken = await issueRefreshToken(user.id);
+    const accessToken = await issueAccessToken({ sub: user.id, role: user.role, tv: user.tokenVersion });
+    const refreshToken = await issueRefreshToken(user.id, user.tokenVersion);
     await touchSession(user.id, req);
 
     if (user.role === 'admin') {

@@ -33,7 +33,7 @@ describe('TOTP Secrets Encryption & Verification', () => {
     vi.doMock('@/lib/prisma', () => ({
       prisma: {
         user: {
-          findUniqueOrThrow: vi.fn(async () => ({ id: 'user-123', email: 'totp@example.com' })),
+          findUniqueOrThrow: vi.fn(async () => ({ id: 'user-123', email: 'totp@example.com', passwordHash: 'hash', twoFactorEnabled: false, twoFactorSecret: null })),
           update: vi.fn(async ({ data }: any) => {
             savedUserInDb = data;
             return { id: 'user-123', ...data };
@@ -49,12 +49,27 @@ describe('TOTP Secrets Encryption & Verification', () => {
 
     vi.doMock('@/lib/ratelimit', () => ({
       checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
       authLimiter: {},
       getClientIp: vi.fn(() => '127.0.0.1'),
     }));
 
+    vi.doMock('@/lib/password', () => ({
+      verifyPassword: vi.fn(async (pw: string) => pw === 'correct-password'),
+    }));
+
     const { POST: setup2fa } = await import('@/app/api/auth/2fa/setup/route');
-    const req = new NextRequest('http://localhost/api/auth/2fa/setup', { method: 'POST' });
+    const req = new NextRequest('http://localhost/api/auth/2fa/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'correct-password' }),
+    });
 
     const res = await setup2fa(req);
     expect(res.status).toBe(200);

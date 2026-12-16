@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { apiJson } from '@/lib/api-client';
 import { Shield, Lock, CheckCircle2 } from 'lucide-react';
@@ -18,6 +17,7 @@ export default function SuperAdminSetupPage() {
   const [otpauthUri, setOtpauthUri] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [bootstrapSecret, setBootstrapSecret] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,7 +54,10 @@ export default function SuperAdminSetupPage() {
     try {
       const res = await apiJson<{ id: string; secret: string; otpauthUri: string }>('/api/superadmin/setup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bootstrapSecret ? { 'x-admin-bootstrap-secret': bootstrapSecret } : {}),
+        },
         body: JSON.stringify({ name, email, password }),
       });
       setBootstrapId(res.id);
@@ -146,6 +149,10 @@ export default function SuperAdminSetupPage() {
               <label htmlFor="confirmPassword">Confirm Password</label>
               <input id="confirmPassword" type="password" required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Repeat password" className="admin-input" />
             </div>
+            <div className="field">
+              <label htmlFor="bootstrapSecret">Bootstrap Secret</label>
+              <input id="bootstrapSecret" type="password" autoComplete="off" value={bootstrapSecret} onChange={(e) => setBootstrapSecret(e.target.value)} placeholder="ADMIN_BOOTSTRAP_SECRET from server env" className="admin-input" />
+            </div>
             {error && <div className="error-text">{error}</div>}
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Continue to 2FA Setup</button>
           </form>
@@ -163,19 +170,10 @@ export default function SuperAdminSetupPage() {
             </div>
 
             {otpauthUri && (
-              <div style={{ textAlign: 'center' }}>
-                <Image
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(otpauthUri)}`}
-                  alt="2FA QR Code"
-                  width={180}
-                  height={180}
-                  unoptimized
-                  style={{ borderRadius: 10, border: '1px solid rgba(243,245,236,0.1)' }}
-                />
-                <div style={{ fontSize: 12, color: 'var(--chalk-muted)', marginTop: 8 }}>
-                  Scan with Google Authenticator, Authy, or similar
-                </div>
-              </div>
+              <p style={{ fontSize: 13, textAlign: 'center' }}>
+                <a href={otpauthUri}>Open in your authenticator app</a>, or enter the
+                secret above manually. The secret is never sent to a third-party QR service.
+              </p>
             )}
 
             <div className="field">

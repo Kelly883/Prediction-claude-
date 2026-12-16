@@ -43,8 +43,8 @@ async function scanFile(filePath) {
     if (line.includes('xmlns="http://www.w3.org/2000/svg"')) continue;
     for (const check of CHECKS) {
       if (check.pattern.test(line)) {
+        // Never echo the matched line: it may itself contain a secret.
         console.log(`[${check.severity}] ${filePath}:${i + 1}: ${check.message}`);
-        console.log(`  ${line.trim()}`);
       }
     }
   }

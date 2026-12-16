@@ -3,6 +3,7 @@ import { verifyFlutterwaveSignature, handleVerifiedWebhook } from '@/lib/payment
 import { extractReusableToken, flutterwaveVerifyTransaction } from '@/lib/providers/flutterwave';
 import { errorResponse } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
+import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
 
 export const runtime = 'nodejs';
 
@@ -10,7 +11,7 @@ export async function POST(req: NextRequest) {
   try {
     const hash = req.headers.get('verif-hash');
     if (!verifyFlutterwaveSignature(hash)) {
-      await writeAudit({
+      if (await checkRateLimit(publicLimiter, [getClientIp(req), 'webhook-rejected'])) await writeAudit({
         action: 'payment.webhook_rejected',
         metadata: { provider: 'flutterwave', reason: 'invalid_signature' },
       });
@@ -52,9 +53,9 @@ export async function POST(req: NextRequest) {
       // failed. An inconclusive result (provider 5xx/timeout/malformed body)
       // or a pending status proves nothing about whether the customer paid;
       // marking it failed here is terminal and strands a paying customer
-      // with no recovery path. Leave the transaction pending and return 503
-      // so Flutterwave retries the webhook; manual verification can also
-      // recover it in the meantime.
+      // with no recovery path. Leave the transaction pending (503 for inconclusive verification so
+      // Flutterwave retries; 202 for a conclusive-but-unsettled record);
+      // manual verification can also recover it in the meantime.
       const conclusive = verification.conclusive !== false;
       const terminalFailureStatuses = ['failed', 'cancelled', 'abandoned', 'reversed'];
       const isTerminalFailure = conclusive && terminalFailureStatuses.includes(verification.status);
@@ -64,22 +65,43 @@ export async function POST(req: NextRequest) {
           ? 'payment.webhook_verification_failed'
           : 'payment.webhook_verification_inconclusive',
         targetId: txRef,
-        metadata: { provider: 'flutterwave', txId, txRef, status: verification.status, conclusive },
+        metadata: {
+          provider: 'flutterwave',
+          txId,
+          txRef,
+          status: verification.status,
+          conclusive,
+        },
       });
 
+      // INCONCLUSIVE (network/timeout/5xx/malformed/partial record): we do NOT
+      // know whether the charge happened. Marking the transaction failed here
+      // would be terminal and would permanently block a later successful webhook
+      // (handleVerifiedWebhook no-ops on failed for ordinary delivery). Ask
+      // Flutterwave to retry instead, leaving the transaction pending.
+      if (!verification.verified) {
+        return NextResponse.json(
+          { error: 'Transaction verification temporarily unavailable' },
+          { status: 503 },
+        );
+      }
+
+      // Conclusive record with a non-success status. Only an explicit terminal
+      // failure is persisted as failed; pending/other statuses stay pending so a
+      // later delivery can settle them.
       if (!isTerminalFailure) {
         return NextResponse.json(
-          { error: 'Transaction verification inconclusive, please retry' },
-          { status: 503 },
+          { received: true, status: verification.status },
+          { status: 202 },
         );
       }
 
       await handleVerifiedWebhook({
         providerReference: txRef,
         status: 'failed',
-        amountPaid: verification.amount || Number(body.data?.amount) || 0,
-        currencyPaid: verification.currency || body.data?.currency || 'NGN',
-        customerEmail: verification.customerEmail || body.data?.customer?.email,
+        amountPaid: verification.amount,
+        currencyPaid: verification.currency,
+        customerEmail: verification.customerEmail,
         rawPayload: { webhook: body, verification: verification.raw },
         providerTransactionId: verification.providerTransactionId ?? txId,
       }).catch(() => {});

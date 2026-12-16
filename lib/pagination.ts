@@ -4,7 +4,7 @@ const DEFAULT_PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 100;
 
 export function parsePagination(req: NextRequest) {
-  const page = Math.max(1, parseInt(req.nextUrl.searchParams.get('page') || '1', 10) || 1);
+  const page = Math.min(1000, Math.max(1, parseInt(req.nextUrl.searchParams.get('page') || '1', 10) || 1));
   const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.nextUrl.searchParams.get('pageSize') || String(DEFAULT_PAGE_SIZE), 10) || DEFAULT_PAGE_SIZE));
   const cursor = req.nextUrl.searchParams.get('cursor') || undefined;
   return { page, pageSize, cursor, offset: (page - 1) * pageSize };

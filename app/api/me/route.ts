@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit, authLimiter, getClientIp } from '@/lib/ratelimit';
 import { prisma } from '@/lib/prisma';
 import { requireUser, errorResponse, ApiError } from '@/lib/rbac';
 import { requireCsrf, requireSameOrigin } from '@/lib/csrf';
@@ -7,6 +8,7 @@ import { UpdateProfileSchema } from '@/lib/schemas';
 import { sendVerificationEmail, getAppUrl } from '@/lib/emails';
 import { verifyTotpCode } from '@/lib/twofactor';
 import crypto from 'crypto';
+import { writeAuditStrict } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 
@@ -30,6 +32,10 @@ export async function PATCH(req: NextRequest) {
     requireCsrf(req);
     const user = await requireUser(req);
     const dto = UpdateProfileSchema.parse(await req.json());
+    const ip = getClientIp(req);
+    if (!(await checkRateLimit(authLimiter, [ip, `user:${user.sub}`]))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
 
     if (dto.email) {
       const normalizedNew = dto.email.trim().toLowerCase();
@@ -104,10 +110,12 @@ export async function PATCH(req: NextRequest) {
         console.error('Failed to send verification email after email change', emailErr);
       }
 
+      await writeAuditStrict({ actorId: user.sub, action: 'auth.email_change', targetId: user.sub, metadata: { verificationEmailSent } });
       return NextResponse.json({ id: updated.id, name: updated.name, email: updated.email, phone: updated.phone, country: updated.country, role: updated.role, emailVerified: false, verificationEmailSent });
     }
 
-    const record = await prisma.user.update({ where: { id: user.sub }, data: dto });
+    const { twoFactorCode: _ignored, email: _email, ...profileData } = dto;
+    const record = await prisma.user.update({ where: { id: user.sub }, data: profileData });
     const permissions = record.role === 'superadmin'
       ? ALL_PERMISSIONS
       : record.permissions;

@@ -9,11 +9,40 @@ import { hashPassword } from '@/lib/password';
 import { generateSecret, generateOtpAuthUri } from '@/lib/twofactor';
 import { encryptTotpSecret } from '@/lib/encryption';
 import { writeAudit } from '@/lib/audit';
+import { timingSafeStringEqual } from '@/lib/timing-safe';
+
+/**
+ * Bootstrap gate: creating the first superadmin must never be an anonymous
+ * public action. When ADMIN_BOOTSTRAP_SECRET is configured the caller must
+ * present it in the `x-admin-bootstrap-secret` header (constant-time
+ * compare). When it is absent, setup is allowed only outside production
+ * with the explicit ALLOW_ADMIN_BOOTSTRAP_WITHOUT_SECRET=true opt-in —
+ * mirroring app/api/auth/admin-setup. In production without the secret
+ * configured, setup fails closed; the operator sets the env var (and
+ * removes it again after bootstrap) to provision the first account.
+ */
+function verifyBootstrapSecret(req: NextRequest): boolean {
+  const rawSecret = process.env.ADMIN_BOOTSTRAP_SECRET;
+  const secret = rawSecret && rawSecret.length >= 32 ? rawSecret : undefined;
+  if (!secret) {
+    return (
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ALLOW_ADMIN_BOOTSTRAP_WITHOUT_SECRET === 'true'
+    );
+  }
+  const headerSecret =
+    req.headers.get('x-admin-bootstrap-secret') ??
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  return Boolean(headerSecret) && timingSafeStringEqual(headerSecret!, secret);
+}
 
 export const runtime = 'nodejs';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    if (!(await checkRateLimit(bootstrapLimiter, [getClientIp(req)]))) {
+      return NextResponse.json({ exists: false }, { status: 429 });
+    }
     const exists = await hasSuperAdmin();
     return NextResponse.json({ exists });
   } catch {
@@ -23,18 +52,32 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    requireSameOrigin(req);
+    requireCsrf(req);
+
+    // Rate-limit BEFORE validating the bootstrap secret (P2-02): missing or
+    // incorrect secrets must count towards the limit. Previously failed
+    // secret checks returned (with an audit write) before the limiter ran,
+    // letting unauthenticated callers bypass the bootstrap IP limit and
+    // generate unbounded audit-log writes.
+    const ip = getClientIp(req);
+    const allowed = await checkRateLimit(bootstrapLimiter, [ip]);
+    if (!allowed) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
+
     const exists = await hasSuperAdmin();
     if (exists) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    requireSameOrigin(req);
-    requireCsrf(req);
-
-    const ip = getClientIp(req);
-    const allowed = await checkRateLimit(bootstrapLimiter, [ip]);
-    if (!allowed) {
-      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    if (!verifyBootstrapSecret(req)) {
+      await writeAudit({
+        actorId: null, // 'bootstrap' is not a User id (FK); action name records the context
+        action: 'auth.superadmin_bootstrap_rejected',
+        metadata: { ip, reason: 'missing_or_invalid_bootstrap_secret' },
+      });
+      throw new ApiError(403, 'Superadmin setup requires a valid bootstrap secret.');
     }
 
     const body = await req.json();
@@ -66,7 +109,7 @@ export async function POST(req: NextRequest) {
     const otpauthUri = generateOtpAuthUri(secret, email);
 
     await writeAudit({
-      actorId: 'bootstrap',
+      actorId: null, // 'bootstrap' is not a User id (FK); action name records the context
       action: 'auth.superadmin_bootstrap_started',
       metadata: { email, ip },
     });

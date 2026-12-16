@@ -1,3 +1,7 @@
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 export function baseEmailWrap(title: string, eyebrow: string, bodyHtml: string, ctaHtml: string, footerText?: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -133,7 +137,7 @@ export function renewalReminderEmailHtml(renewalUrl: string, planName: string, e
   const bodyHtml = `
               <h2 style="margin:0 0 16px;font-size:22px;color:#f3f5ec;font-weight:700;font-family:Space Grotesk,system-ui,sans-serif;">Your plan is expiring soon</h2>
               <p style="margin:0 0 24px;font-size:15px;color:#9fb3a6;line-height:1.7;">
-                Your <strong style="color:#f3f5ec;">${planName}</strong> ends on <strong style="color:#f3f5ec;">${endDate}</strong>. We don't have a payment method on file to renew it automatically, so your access will end unless you renew manually.
+                Your <strong style="color:#f3f5ec;">${escapeHtml(planName)}</strong> ends on <strong style="color:#f3f5ec;">${escapeHtml(endDate)}</strong>. We don't have a payment method on file to renew it automatically, so your access will end unless you renew manually.
               </p>`;
   const ctaHtml = `
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;">
