@@ -116,6 +116,8 @@ export interface VerifiedFlutterwaveTransaction {
   status: string;
   customerEmail?: string;
   reusableToken?: string | null;
+  /** Provider transaction ID, normalized to a string (Flutterwave sends a number). */
+  providerTransactionId?: string | null;
   raw: unknown;
 }
 
@@ -175,6 +177,7 @@ export async function flutterwaveVerifyTransaction(
     status: statusOk ? txData.status : 'unknown',
     customerEmail: txData.customer?.email,
     reusableToken: txData.card?.token ?? null,
+    providerTransactionId: extractProviderTransactionId(data),
     raw: data,
   };
 }
@@ -190,8 +193,23 @@ export function extractReusableToken(webhookBody: any): string | null {
 /**
  * Extracts the provider's transaction ID from a Flutterwave response.
  * Works for tokenized-charges response, verify response, and webhook payload.
- * All contain the transaction ID at `data.id`.
+ * All contain the transaction ID at `data.id`. Also unwraps the nested
+ * `{ verification: … }` / `{ webhook: … }` envelopes used when a verification
+ * result is persisted as a transaction's raw payload.
+ *
+ * Flutterwave sends the ID as a JSON number, but
+ * `Transaction.providerTransactionId` is a String column — returning the
+ * number made Prisma reject the write and roll back entitlement application
+ * after a successful charge. Always normalize to a string here.
  */
 export function extractProviderTransactionId(rawResponse: any): string | null {
-  return rawResponse?.data?.id ?? null;
+  const id =
+    rawResponse?.data?.id ??
+    rawResponse?.verification?.data?.id ??
+    rawResponse?.webhook?.data?.id ??
+    rawResponse?.id ??
+    null;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  if (typeof id === 'string' && id.length > 0) return id;
+  return null;
 }

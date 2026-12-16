@@ -76,6 +76,7 @@ function makeFakeDb() {
     _subscriptionCount: () => subscriptions.size,
     _transactionStatus: (id: string) => transactions.get(id)?.status,
     _transactionCompletedAt: (id: string) => transactions.get(id)?.completedAt,
+    _getTransaction: (id: string) => transactions.get(id),
     _getSubscriptions: () => [...subscriptions.values()],
   };
   return db;
@@ -147,6 +148,8 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     expect(res.status).toBe(200);
     expect(json.status).toBe('success');
     expect(fakeDb._transactionStatus('tx-flw-1')).toBe('success');
+    // Numeric provider ID must be stored as a string.
+    expect(fakeDb._getTransaction('tx-flw-1')?.providerTransactionId).toBe('999');
     expect(fakeDb._subscriptionCount()).toBe(1);
   });
 
@@ -208,7 +211,8 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
 
     const res = await POST(req);
     expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('failed');
+    // Successful charge with a mismatch must stay recoverable, not terminal.
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
@@ -235,7 +239,7 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
 
     const res = await POST(req);
     expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('failed');
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
@@ -287,6 +291,63 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     const res = await POST(req);
     expect(res.status).toBe(400);
     expect(fakeDb._transactionStatus('tx-flw-1')).toBe('failed');
+    expect(fakeDb._subscriptionCount()).toBe(0);
+  });
+
+  it('does not terminally fail the transaction when verification is inconclusive', async () => {
+    // Provider 5xx / timeout / malformed body: verified=false, conclusive=false.
+    mockFlutterwaveVerify.mockResolvedValue({
+      verified: false,
+      conclusive: false,
+      txRef: 'ref-flw-123',
+      amount: 0,
+      currency: '',
+      status: 'failed',
+      raw: {},
+    });
+
+    const { POST } = await import('@/app/api/payments/webhook/flutterwave/route');
+    const req = new NextRequest('http://localhost/api/payments/webhook/flutterwave', {
+      method: 'POST',
+      headers: { 'verif-hash': 'test_flw_secret_hash' },
+      body: JSON.stringify({
+        event: 'charge.completed',
+        data: { id: 999, tx_ref: 'ref-flw-123', status: 'successful', amount: 5000, currency: 'NGN' },
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(503);
+    // Still pending: a later webhook retry or manual verification can recover it.
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
+    expect(fakeDb._subscriptionCount()).toBe(0);
+  });
+
+  it('does not terminally fail the transaction while verification is pending', async () => {
+    mockFlutterwaveVerify.mockResolvedValue({
+      verified: true,
+      conclusive: true,
+      txRef: 'ref-flw-123',
+      amount: 5000,
+      currency: 'NGN',
+      status: 'pending',
+      customerEmail: 'payer@example.com',
+      raw: {},
+    });
+
+    const { POST } = await import('@/app/api/payments/webhook/flutterwave/route');
+    const req = new NextRequest('http://localhost/api/payments/webhook/flutterwave', {
+      method: 'POST',
+      headers: { 'verif-hash': 'test_flw_secret_hash' },
+      body: JSON.stringify({
+        event: 'charge.completed',
+        data: { id: 999, tx_ref: 'ref-flw-123', status: 'pending', amount: 5000, currency: 'NGN' },
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(503);
+    expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 });

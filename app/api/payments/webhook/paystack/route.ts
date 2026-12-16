@@ -47,6 +47,7 @@ export async function POST(req: NextRequest) {
       customerEmail,
       rawPayload: body,
       renewalToken: extractReusableAuthorization(body),
+      providerTransactionId: body.data?.id,
     });
 
     await writeAudit({

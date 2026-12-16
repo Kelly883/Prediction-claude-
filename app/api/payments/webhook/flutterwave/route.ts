@@ -47,11 +47,33 @@ export async function POST(req: NextRequest) {
     });
 
     if (!verification.verified || verification.status !== 'successful') {
+      // Distinguish a CONCLUSIVE terminal failure from an inconclusive or
+      // still-pending verification. Only the former may mark the transaction
+      // failed. An inconclusive result (provider 5xx/timeout/malformed body)
+      // or a pending status proves nothing about whether the customer paid;
+      // marking it failed here is terminal and strands a paying customer
+      // with no recovery path. Leave the transaction pending and return 503
+      // so Flutterwave retries the webhook; manual verification can also
+      // recover it in the meantime.
+      const conclusive = verification.conclusive !== false;
+      const terminalFailureStatuses = ['failed', 'cancelled', 'abandoned', 'reversed'];
+      const isTerminalFailure = conclusive && terminalFailureStatuses.includes(verification.status);
+
       await writeAudit({
-        action: 'payment.webhook_verification_failed',
+        action: isTerminalFailure
+          ? 'payment.webhook_verification_failed'
+          : 'payment.webhook_verification_inconclusive',
         targetId: txRef,
-        metadata: { provider: 'flutterwave', txId, txRef, status: verification.status },
+        metadata: { provider: 'flutterwave', txId, txRef, status: verification.status, conclusive },
       });
+
+      if (!isTerminalFailure) {
+        return NextResponse.json(
+          { error: 'Transaction verification inconclusive, please retry' },
+          { status: 503 },
+        );
+      }
+
       await handleVerifiedWebhook({
         providerReference: txRef,
         status: 'failed',
@@ -59,6 +81,7 @@ export async function POST(req: NextRequest) {
         currencyPaid: verification.currency || body.data?.currency || 'NGN',
         customerEmail: verification.customerEmail || body.data?.customer?.email,
         rawPayload: { webhook: body, verification: verification.raw },
+        providerTransactionId: verification.providerTransactionId ?? txId,
       }).catch(() => {});
 
       return NextResponse.json({ error: 'Transaction verification failed' }, { status: 400 });
@@ -72,6 +95,7 @@ export async function POST(req: NextRequest) {
       customerEmail: verification.customerEmail,
       rawPayload: { webhook: body, verification: verification.raw },
       renewalToken: verification.reusableToken ?? extractReusableToken(body),
+      providerTransactionId: verification.providerTransactionId ?? txId,
     });
 
     await writeAudit({

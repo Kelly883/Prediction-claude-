@@ -50,10 +50,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (tx.status === 'failed' || tx.status === 'cancelled') {
-      throw new ApiError(400, `Transaction already marked as ${tx.status}`);
+      throw new ApiError(400, `Transaction already marked as ${tx.status}. Please contact support if you were charged.`);
     }
 
-    let verification: { verified: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; raw: unknown };
+    if (tx.provider && provider !== tx.provider) {
+      throw new ApiError(400, 'Provider does not match this transaction');
+    }
+
+    let verification: { verified: boolean; conclusive?: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; reusableAuthorization?: string | null; providerTransactionId?: string | null; raw: unknown };
 
     if (provider === 'paystack') {
       verification = await paystackVerifyTransaction({ reference });
@@ -67,12 +71,20 @@ export async function POST(req: NextRequest) {
     }
 
     if (!verification.verified || !isSuccessStatus(verification.status)) {
+      const inconclusive =
+        verification.conclusive === false ||
+        !['failed', 'cancelled', 'abandoned', 'reversed'].includes(verification.status);
       await writeAudit({
         actorId: user.sub,
-        action: 'payment.manual_verify_failed',
+        action: inconclusive ? 'payment.manual_verify_inconclusive' : 'payment.manual_verify_failed',
         targetId: tx.id,
-        metadata: { provider, reference, status: verification.status },
+        metadata: { provider, reference, status: verification.status, conclusive: verification.conclusive },
       });
+      // Inconclusive/pending verification must not fail the transaction —
+      // it stays pending so a later webhook or retry can still confirm it.
+      if (inconclusive) {
+        throw new ApiError(503, 'Payment is still being confirmed with the provider. Please try again shortly.');
+      }
       throw new ApiError(400, 'Payment verification failed with provider');
     }
 
@@ -87,7 +99,7 @@ export async function POST(req: NextRequest) {
         targetId: tx.id,
         metadata: { provider, reference, amountMatches, currencyMatches, userMatches },
       });
-      throw new ApiError(400, 'Transaction verification mismatch (amount, currency, or customer)');
+      throw new ApiError(400, 'Transaction verification mismatch (amount, currency, or customer). Please contact support if you were charged.');
     }
 
     const result = await handleVerifiedWebhook({
@@ -97,7 +109,10 @@ export async function POST(req: NextRequest) {
       currencyPaid: verification.currency,
       customerEmail: verification.customerEmail,
       rawPayload: { manualVerification: true, provider, verification: verification.raw },
-      renewalToken: verification.reusableToken ?? null,
+      // Paystack returns the reusable token as `reusableAuthorization`,
+      // Flutterwave as `reusableToken` — accept either.
+      renewalToken: verification.reusableToken ?? verification.reusableAuthorization ?? null,
+      providerTransactionId: verification.providerTransactionId ?? null,
     });
 
     await writeAudit({

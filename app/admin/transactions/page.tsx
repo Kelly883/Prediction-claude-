@@ -31,16 +31,42 @@ export default function AdminTransactionsPage() {
 
   async function handleVerify(tx: Tx) {
     if (!tx.providerReference || !tx.provider) return;
-    setVerifyingId(tx.id);
-    try {
+
+    const attempt = async (overrideMismatch: boolean) => {
       const res = await apiFetch('/api/admin/payments/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: tx.providerReference, provider: tx.provider }),
+        body: JSON.stringify({
+          reference: tx.providerReference,
+          provider: tx.provider,
+          ...(overrideMismatch ? { overrideMismatch: true } : {}),
+        }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `Verification failed (HTTP ${res.status})`);
+      }
+    };
+
+    const confirmOverride = () =>
+      window.confirm(
+        'The provider confirms a successful charge, but it does not fully match this transaction record (or the transaction was previously marked failed). Activate the subscription anyway? This is audited.',
+      );
+
+    setVerifyingId(tx.id);
+    try {
+      // Failed/cancelled transactions can only be recovered via the audited
+      // admin override; pending ones try normal verification first.
+      if (tx.status === 'failed' || tx.status === 'cancelled') {
+        if (!confirmOverride()) return;
+        await attempt(true);
+      } else {
+        try {
+          await attempt(false);
+        } catch (err) {
+          if (!(err as Error).message.includes('mismatch') || !confirmOverride()) throw err;
+          await attempt(true);
+        }
       }
       setTxs((prev) =>
         prev.map((t) =>
@@ -148,14 +174,18 @@ export default function AdminTransactionsPage() {
                         {new Date(t.createdAt).toLocaleString()}
                       </td>
                       <td>
-                        {t.status === 'pending' && (
+                        {t.status !== 'success' && (
                           <button
                             onClick={() => handleVerify(t)}
                             disabled={verifyingId === t.id}
                             className="text-xs flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[var(--floodlight)] text-[var(--pitch)] font-semibold disabled:opacity-60"
                           >
                             <RefreshCw size={12} className={verifyingId === t.id ? 'animate-spin' : ''} />
-                            {verifyingId === t.id ? 'Verifying…' : 'Verify'}
+                            {verifyingId === t.id
+                              ? 'Verifying…'
+                              : t.status === 'failed' || t.status === 'cancelled'
+                                ? 'Recover'
+                                : 'Verify'}
                           </button>
                         )}
                       </td>
@@ -208,14 +238,18 @@ export default function AdminTransactionsPage() {
                     </span>
                   </div>
 
-                  {t.status === 'pending' && (
+                  {t.status !== 'success' && (
                     <button
                       onClick={() => handleVerify(t)}
                       disabled={verifyingId === t.id}
                       className="w-full text-xs flex items-center justify-center gap-1 px-2.5 py-2 rounded-md bg-[var(--floodlight)] text-[var(--pitch)] font-semibold disabled:opacity-60"
                     >
                       <RefreshCw size={12} className={verifyingId === t.id ? 'animate-spin' : ''} />
-                      {verifyingId === t.id ? 'Verifying…' : 'Verify Payment'}
+                      {verifyingId === t.id
+                        ? 'Verifying…'
+                        : t.status === 'failed' || t.status === 'cancelled'
+                          ? 'Recover Payment'
+                          : 'Verify Payment'}
                     </button>
                   )}
                 </div>

@@ -203,7 +203,56 @@ describe('handleVerifiedWebhook Paystack Idempotency & Concurrency', () => {
       }),
     ).rejects.toThrow(/mismatch/i);
 
-    expect(fakeDb._transactionStatus('tx-1')).toBe('failed');
+    // Money may have moved, so a mismatch must not terminally fail the
+    // transaction — it stays pending for admin recovery/refund.
+    expect(fakeDb._transactionStatus('tx-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
+  });
+
+  it('admin override recovers a mismatch transaction and activates the subscription', async () => {
+    const { handleVerifiedWebhook } = await import('@/lib/payments');
+
+    const result = await handleVerifiedWebhook({
+      providerReference: 'ref-paystack-123',
+      status: 'success',
+      amountPaid: 4500,
+      currencyPaid: 'NGN',
+      customerEmail: 'different@example.com',
+      rawPayload: { data: { id: 424242 } },
+      providerTransactionId: 424242,
+      overrideMismatch: true,
+    });
+
+    expect(result.status).toBe('success');
+    expect(fakeDb._transactionStatus('tx-1')).toBe('success');
+    expect(fakeDb._subscriptionCount()).toBe(1);
+  });
+
+  it('admin override resurrects a transaction previously marked failed despite payment', async () => {
+    fakeDb._seed({
+      id: 'tx-1',
+      userId: 'user-1',
+      planId: 'plan-1',
+      provider: 'paystack',
+      providerReference: 'ref-paystack-123',
+      amount: 4500,
+      currency: 'NGN',
+      status: 'failed',
+    });
+    const { handleVerifiedWebhook } = await import('@/lib/payments');
+
+    const result = await handleVerifiedWebhook({
+      providerReference: 'ref-paystack-123',
+      status: 'success',
+      amountPaid: 4500,
+      currencyPaid: 'NGN',
+      customerEmail: 'payer@example.com',
+      rawPayload: { data: { id: 424243 } },
+      overrideMismatch: true,
+    });
+
+    expect(result.status).toBe('success');
+    expect(fakeDb._transactionStatus('tx-1')).toBe('success');
+    expect(fakeDb._subscriptionCount()).toBe(1);
   });
 });

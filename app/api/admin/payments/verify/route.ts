@@ -24,6 +24,11 @@ export async function POST(req: NextRequest) {
     const admin = await requirePermissionWith2FA(req, PERMISSIONS.pages.transactions);
     const body = await req.json();
     const { reference, provider } = body;
+    // Recovery override for paid-but-stuck transactions (verification
+    // mismatch, or previously marked failed/cancelled despite a successful
+    // charge). Gated by the admin permission + 2FA check above and audited
+    // below; never accepted from the user-facing verify endpoint.
+    const overrideMismatch = body?.overrideMismatch === true;
 
     if (!reference || !provider) {
       throw new ApiError(400, 'reference and provider are required');
@@ -42,11 +47,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ status: 'success', message: 'Payment already confirmed', transactionId: tx.id });
     }
 
-    if (tx.status === 'failed' || tx.status === 'cancelled') {
-      throw new ApiError(400, `Transaction already marked as ${tx.status}`);
+    if ((tx.status === 'failed' || tx.status === 'cancelled') && !overrideMismatch) {
+      throw new ApiError(
+        400,
+        `Transaction already marked as ${tx.status}. Re-run with overrideMismatch to recover it if the provider confirms a successful charge.`,
+      );
     }
 
-    let verification: { verified: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; raw: unknown };
+    if (tx.provider && provider !== tx.provider) {
+      throw new ApiError(400, 'Provider does not match this transaction');
+    }
+
+    let verification: { verified: boolean; conclusive?: boolean; status: string; amount: number; currency: string; customerEmail?: string; reusableToken?: string | null; reusableAuthorization?: string | null; providerTransactionId?: string | null; raw: unknown };
 
     if (provider === 'paystack') {
       verification = await paystackVerifyTransaction({ reference });
@@ -59,12 +71,18 @@ export async function POST(req: NextRequest) {
     }
 
     if (!verification.verified || !isSuccessStatus(verification.status)) {
+      const inconclusive =
+        verification.conclusive === false ||
+        !['failed', 'cancelled', 'abandoned', 'reversed'].includes(verification.status);
       await writeAudit({
         actorId: admin.sub,
-        action: 'payment.admin_verify_failed',
+        action: inconclusive ? 'payment.admin_verify_inconclusive' : 'payment.admin_verify_failed',
         targetId: tx.id,
-        metadata: { provider, reference, status: verification.status },
+        metadata: { provider, reference, status: verification.status, conclusive: verification.conclusive, overrideMismatch },
       });
+      if (inconclusive) {
+        throw new ApiError(503, 'Payment verification is inconclusive with the provider. Please try again shortly.');
+      }
       throw new ApiError(400, 'Payment verification failed with provider');
     }
 
@@ -72,14 +90,17 @@ export async function POST(req: NextRequest) {
     const currencyMatches = tx.currency === verification.currency;
     const userMatches = !verification.customerEmail || !tx.user?.email || verification.customerEmail.toLowerCase().trim() === tx.user.email.toLowerCase().trim();
 
-    if (!amountMatches || !currencyMatches || !userMatches) {
+    if ((!amountMatches || !currencyMatches || !userMatches) && !overrideMismatch) {
       await writeAudit({
         actorId: admin.sub,
         action: 'payment.admin_verify_mismatch',
         targetId: tx.id,
         metadata: { provider, reference, amountMatches, currencyMatches, userMatches },
       });
-      throw new ApiError(400, 'Transaction verification mismatch (amount, currency, or customer)');
+      throw new ApiError(
+        400,
+        'Transaction verification mismatch (amount, currency, or customer). Re-run with overrideMismatch to activate anyway.',
+      );
     }
 
     const result = await handleVerifiedWebhook({
@@ -89,14 +110,29 @@ export async function POST(req: NextRequest) {
       currencyPaid: verification.currency,
       customerEmail: verification.customerEmail,
       rawPayload: { adminVerification: true, provider, verification: verification.raw },
-      renewalToken: verification.reusableToken ?? null,
+      // Paystack returns the reusable token as `reusableAuthorization`,
+      // Flutterwave as `reusableToken` — accept either.
+      renewalToken: verification.reusableToken ?? verification.reusableAuthorization ?? null,
+      providerTransactionId: verification.providerTransactionId ?? null,
+      overrideMismatch,
     });
 
     await writeAudit({
       actorId: admin.sub,
-      action: 'payment.admin_verify_success',
+      action: overrideMismatch ? 'payment.admin_verify_override_success' : 'payment.admin_verify_success',
       targetId: (result as any)?.id ?? tx.id,
-      metadata: { provider, reference, amount: verification.amount, currency: verification.currency, userId: tx.userId },
+      metadata: {
+        provider,
+        reference,
+        amount: verification.amount,
+        currency: verification.currency,
+        userId: tx.userId,
+        overrideMismatch,
+        amountMatches,
+        currencyMatches,
+        userMatches,
+        previousStatus: tx.status,
+      },
     });
 
     return NextResponse.json({ status: 'success', message: 'Payment verified and subscription activated', transactionId: (result as any)?.id ?? tx.id });

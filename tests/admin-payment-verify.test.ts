@@ -123,6 +123,8 @@ describe('POST /api/admin/payments/verify', () => {
       currency: 'NGN',
       status: 'success',
       customerEmail: 'user@test.com',
+      reusableAuthorization: 'AUTH_admin_code',
+      providerTransactionId: '123456789',
     });
 
     const req = makeReq({ reference: 'ref-123', provider: 'paystack' });
@@ -136,6 +138,9 @@ describe('POST /api/admin/payments/verify', () => {
         status: 'success',
         amountPaid: 5000,
         currencyPaid: 'NGN',
+        renewalToken: 'AUTH_admin_code',
+        providerTransactionId: '123456789',
+        overrideMismatch: false,
       })
     );
   });
@@ -222,6 +227,42 @@ describe('POST /api/admin/payments/verify', () => {
     const res = await adminVerifyPost(req);
     expect(res.status).toBe(400);
     const json = await res.json();
-    expect(json.error).toBe('Transaction verification mismatch (amount, currency, or customer)');
+    expect(json.error).toContain('Transaction verification mismatch (amount, currency, or customer)');
+  });
+
+  it('overrideMismatch recovers a failed transaction with a verified successful charge', async () => {
+    mockPrisma.transaction.findUnique.mockResolvedValue({
+      id: 'tx-1',
+      providerReference: 'ref-123',
+      provider: 'paystack',
+      userId: 'user-1',
+      amount: 5000,
+      currency: 'NGN',
+      status: 'failed',
+      planId: 'plan-1',
+      user: { email: 'user@test.com' },
+    });
+    mockPaystack.paystackVerifyTransaction.mockResolvedValue({
+      verified: true,
+      conclusive: true,
+      reference: 'ref-123',
+      amount: 5000,
+      currency: 'NGN',
+      status: 'success',
+      customerEmail: 'different@test.com',
+      providerTransactionId: '123456789',
+    });
+
+    const req = makeReq({ reference: 'ref-123', provider: 'paystack', overrideMismatch: true });
+    const res = await adminVerifyPost(req);
+    expect(res.status).toBe(200);
+    expect(mockPayments.handleVerifiedWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerReference: 'ref-123',
+        status: 'success',
+        overrideMismatch: true,
+        providerTransactionId: '123456789',
+      })
+    );
   });
 });

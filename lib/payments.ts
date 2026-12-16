@@ -177,6 +177,20 @@ export function toMinorUnits(amount: number, _currency: string): number {
   return Math.round(amount * 100);
 }
 
+/**
+ * `Transaction.providerTransactionId` is a String column, but both providers
+ * send numeric IDs. Normalize defensively at every write boundary so a raw
+ * numeric ID can never reach Prisma (which rejects it and rolls back the
+ * entitlement transaction after the customer has already been charged).
+ */
+export function normalizeProviderTransactionId(
+  id: string | number | null | undefined,
+): string | null {
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  if (typeof id === 'string' && id.length > 0) return id;
+  return null;
+}
+
 export async function handleVerifiedWebhook(params: {
   providerReference: string;
   status: 'success' | 'failed';
@@ -186,6 +200,19 @@ export async function handleVerifiedWebhook(params: {
   rawPayload: unknown;
   /** Reusable authorization code / card token, if the provider returned one on this charge. */
   renewalToken?: string | null;
+  /**
+   * Provider transaction ID when the caller already verified it with the
+   * provider API. Preferred over re-extracting from `rawPayload`, whose shape
+   * varies by path (webhook body vs nested verification envelope).
+   */
+  providerTransactionId?: string | number | null;
+  /**
+   * Admin-only recovery override: apply a verified successful charge even if
+   * amount/currency/customer don't match the transaction record, and even if
+   * the transaction was previously (incorrectly) marked failed/cancelled.
+   * Callers must gate this behind admin permission + 2FA and audit it.
+   */
+  overrideMismatch?: boolean;
 }) {
   const MAX_RAW_PAYLOAD_SIZE = 64 * 1024; // 64KB limit
   const rawPayloadStr = JSON.stringify(params.rawPayload);
@@ -200,9 +227,17 @@ export async function handleVerifiedWebhook(params: {
   if (!tx) throw new ApiError(400, 'Unknown transaction reference');
 
   // Idempotency: webhooks can and will be retried by the provider. If this
-  // reference was already processed (status is in a terminal state: success, failed, cancelled),
-  // return immediately with no-op.
-  if (tx.status === 'success' || tx.status === 'failed' || tx.status === 'cancelled') {
+  // reference was already processed successfully, return immediately with
+  // no-op. Failed/cancelled are also terminal for ordinary webhook delivery,
+  // but an admin recovery override may resurrect them: historically, paid
+  // transactions could be marked failed by an inconclusive verification or a
+  // verification mismatch, and those customers must remain recoverable.
+  const canRecoverTerminal =
+    params.overrideMismatch === true && params.status === 'success';
+  if (
+    tx.status === 'success' ||
+    ((tx.status === 'failed' || tx.status === 'cancelled') && !canRecoverTerminal)
+  ) {
     return tx;
   }
 
@@ -214,35 +249,59 @@ export async function handleVerifiedWebhook(params: {
   const userMatches =
     !params.customerEmail || !tx.user?.email || params.customerEmail.toLowerCase().trim() === tx.user.email.toLowerCase().trim();
 
-  if (!amountMatches || !currencyMatches || !userMatches) {
+  if (
+    params.status === 'success' &&
+    !params.overrideMismatch &&
+    (!amountMatches || !currencyMatches || !userMatches)
+  ) {
+    // A verified successful charge that doesn't match our record means money
+    // moved but we can't safely auto-activate (wrong amount, currency, or
+    // payer email). Do NOT mark the transaction failed: that is terminal,
+    // blocks manual/admin verification, and strands a paying customer with
+    // no recovery path. Keep it pending, persist the sanitized payload for
+    // investigation, and let an admin recover it via the override path (or
+    // refund it). Webhook retries simply re-check and land here again.
     await prisma.transaction.updateMany({
       where: {
         id: tx.id,
         status: { in: ['pending', 'processing'] },
       },
       data: {
-        status: 'failed',
-        completedAt: now,
         rawPayload: sanitizeRawPayload(params.rawPayload) as any,
       },
     });
     throw new ApiError(400, 'Transaction verification mismatch (amount, currency, or customer)');
   }
 
+  const providerTransactionId =
+    normalizeProviderTransactionId(params.providerTransactionId) ??
+    (tx.provider === 'paystack'
+      ? extractPzProviderTransactionId(params.rawPayload)
+      : extractFwProviderTransactionId(params.rawPayload));
+
   return prisma.$transaction(async (db) => {
     // ATOMIC STATE TRANSITION:
-    // Only transition if the transaction is still pending or processing.
-    // This strictly enforces that pending -> success is executed exactly once,
-    // even under concurrent webhook deliveries.
+    // Only transition if the transaction is still pending or processing
+    // (or failed/cancelled under an admin recovery override). This strictly
+    // enforces that pending -> success is executed exactly once, even under
+    // concurrent webhook deliveries.
     const result = await db.transaction.updateMany({
       where: {
         id: tx.id,
-        status: { in: ['pending', 'processing'] },
+        status: {
+          in: canRecoverTerminal
+            ? ['pending', 'processing', 'failed', 'cancelled']
+            : ['pending', 'processing'],
+        },
       },
       data: {
         status: params.status,
         completedAt: now,
         rawPayload: sanitizeRawPayload(params.rawPayload) as any,
+        // Record the provider transaction ID on every path (first payment,
+        // extension, manual/admin verification) for cross-path idempotency.
+        // Only set it when known so we never overwrite a stored ID with null.
+        ...(providerTransactionId ? { providerTransactionId } : {}),
       },
     });
 
@@ -254,11 +313,6 @@ export async function handleVerifiedWebhook(params: {
     const updated = await db.transaction.findUniqueOrThrow({ where: { id: tx.id } });
 
     if (params.status === 'success') {
-      // Extract provider transaction ID for cross-path idempotency
-      const providerTransactionId =
-        tx.provider === 'paystack'
-          ? extractPzProviderTransactionId(params.rawPayload)
-          : extractFwProviderTransactionId(params.rawPayload);
       await activateOrRenewSubscription(db, tx.userId, updated.id, tx.provider, params.renewalToken ?? null, providerTransactionId, params.rawPayload);
     }
 
@@ -272,9 +326,10 @@ async function activateOrRenewSubscription(
   transactionId: string,
   provider: PaymentProvider,
   renewalToken: string | null,
-  providerTransactionId: string | null,
+  providerTransactionIdInput: string | number | null,
   rawPayload: unknown,
 ) {
+  const providerTransactionId = normalizeProviderTransactionId(providerTransactionIdInput);
   const tx = await db.transaction.findUnique({ where: { id: transactionId } });
   if (!tx) throw new Error(`activateOrRenewSubscription: transaction ${transactionId} not found`);
   if (!tx.planId) throw new Error(`activateOrRenewSubscription: transaction ${transactionId} has no planId — can't determine which plan to activate`);
@@ -316,7 +371,13 @@ async function activateOrRenewSubscription(
         billingObligationId: canonicalObligationId(sub.id, sub.startAt.getTime()),
       },
     });
-    await db.transaction.update({ where: { id: transactionId }, data: { subscriptionId: sub.id } });
+    await db.transaction.update({
+      where: { id: transactionId },
+      data: {
+        subscriptionId: sub.id,
+        ...(providerTransactionId ? { providerTransactionId } : {}),
+      },
+    });
     if (renewalToken) {
       await writeAudit({
         actorId: userId,
@@ -423,7 +484,7 @@ async function applyEntitlementIfNotApplied(
     provider: PaymentProvider;
     providerReference: string;
     obligationId: string;
-    providerTransactionId: string | null;
+    providerTransactionId: string | number | null;
     amount: number;
     currency: Currency;
     fxRateUsed: number | null;
@@ -433,6 +494,7 @@ async function applyEntitlementIfNotApplied(
   },
 ): Promise<{ applied: boolean; subscription: { id: string; endAt: Date } }> {
   const obligationId = params.obligationId;
+  const providerTransactionId = normalizeProviderTransactionId(params.providerTransactionId);
 
   // 1. Fast-path: check if entitlement already applied for this obligation.
   //    `resultingEndAt` is set only after a successful entitlement application.
@@ -449,12 +511,12 @@ async function applyEntitlementIfNotApplied(
   }
 
   // 2. Fast-path: check provider-transaction deduplication (cross-path).
-  if (params.providerTransactionId) {
+  if (providerTransactionId) {
     const existingByProviderTx = await db.transaction.findUnique({
       where: {
         provider_providerTransactionId: {
           provider: params.provider,
-          providerTransactionId: params.providerTransactionId,
+          providerTransactionId,
         },
       },
       select: { id: true, resultingEndAt: true },
@@ -480,7 +542,7 @@ async function applyEntitlementIfNotApplied(
           provider: params.provider,
           providerReference: params.providerReference,
           obligationId,
-          providerTransactionId: params.providerTransactionId,
+          providerTransactionId,
           idempotencyKey: crypto.randomUUID(),
           amount: params.amount,
           currency: params.currency,
@@ -525,7 +587,8 @@ async function applyEntitlementIfNotApplied(
         status: 'success',
         completedAt: params.now,
         subscriptionId: params.subscriptionId,
-        providerTransactionId: params.providerTransactionId,
+        // Never overwrite a stored provider transaction ID with null.
+        ...(providerTransactionId ? { providerTransactionId } : {}),
         rawPayload: sanitizeRawPayload(params.rawPayload) as any,
       },
     });

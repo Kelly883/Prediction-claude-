@@ -77,6 +77,7 @@ function makeFakeDb() {
     _subscriptionCount: () => subscriptions.size,
     _transactionStatus: (id: string) => transactions.get(id)?.status,
     _transactionCompletedAt: (id: string) => transactions.get(id)?.completedAt,
+    _getTransaction: (id: string) => transactions.get(id),
     _getSubscriptions: () => [...subscriptions.values()],
   };
   return db;
@@ -163,6 +164,9 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
     const payload = {
       event: 'charge.success',
       data: {
+        // Paystack sends the transaction ID as a JSON number; it must be
+        // stored as a string (the DB column is String).
+        id: 123456789,
         reference: 'ref-ps-123456',
         status: 'success',
         amount: 500000, // 5000 NGN in kobo
@@ -183,6 +187,7 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
     expect(json.status).toBe('success');
     expect(fakeDb._transactionStatus('tx-ps-1')).toBe('success');
     expect(fakeDb._transactionCompletedAt('tx-ps-1')).toBeInstanceOf(Date);
+    expect(fakeDb._getTransaction('tx-ps-1')?.providerTransactionId).toBe('123456789');
     expect(fakeDb._subscriptionCount()).toBe(1);
 
     const subs = fakeDb._getSubscriptions();
@@ -280,7 +285,8 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
 
     const res = await POST(createSignedRequest(payload));
     expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('failed');
+    // Successful charge with a mismatch must stay recoverable, not terminal.
+    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
@@ -300,7 +306,7 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
 
     const res = await POST(createSignedRequest(payload));
     expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('failed');
+    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
@@ -320,7 +326,7 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
 
     const res = await POST(createSignedRequest(payload));
     expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('failed');
+    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 

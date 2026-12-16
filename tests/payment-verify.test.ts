@@ -248,6 +248,6 @@ describe('POST /api/payments/verify', () => {
     const res = await verifyPost(req);
     expect(res.status).toBe(400);
     const json = await res.json();
-    expect(json.error).toBe('Transaction verification mismatch (amount, currency, or customer)');
+    expect(json.error).toContain('Transaction verification mismatch (amount, currency, or customer)');
   });
 });

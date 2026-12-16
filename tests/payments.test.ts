@@ -2,7 +2,20 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/fx', () => ({ getFxRate: vi.fn().mockResolvedValue(1600) }));
 
-import { resolvePrice, toMinorUnits } from '@/lib/payments';
+import { resolvePrice, toMinorUnits, normalizeProviderTransactionId } from '@/lib/payments';
+
+describe('provider transaction ID normalization', () => {
+  it('stringifies numeric provider IDs (DB column is String)', () => {
+    expect(normalizeProviderTransactionId(42)).toBe('42');
+    expect(normalizeProviderTransactionId('42')).toBe('42');
+  });
+
+  it('returns null for missing/invalid IDs', () => {
+    expect(normalizeProviderTransactionId(undefined)).toBeNull();
+    expect(normalizeProviderTransactionId(null)).toBeNull();
+    expect(normalizeProviderTransactionId('')).toBeNull();
+  });
+});
 
 describe('toMinorUnits', () => {
   it('converts a major-unit amount to the smallest currency unit', () => {
