@@ -243,7 +243,7 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
-  it('rejects a webhook with an unknown / wrong reference', async () => {
+  it('records and acks a webhook with an unknown reference (no retry flood)', async () => {
     mockFlutterwaveVerify.mockResolvedValue({
       verified: true,
       txRef: 'non_existent_ref',
@@ -264,7 +264,9 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     });
 
     const res = await POST(req);
-    expect(res.status).toBe(400);
+    // Unknown references are recorded in the webhook inbox and acked so
+    // the provider does not retry for days; no entitlement is granted.
+    expect(res.status).toBe(200);
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 

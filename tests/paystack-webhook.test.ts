@@ -310,7 +310,7 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
-  it('rejects webhook with expected user email mismatch', async () => {
+  it('accepts payer-email mismatch when reference/amount/currency bind (audited)', async () => {
     const { POST } = await import('@/app/api/payments/webhook/paystack/route');
 
     const payload = {
@@ -325,12 +325,13 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
     };
 
     const res = await POST(createSignedRequest(payload));
-    expect(res.status).toBe(400);
-    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('pending');
-    expect(fakeDb._subscriptionCount()).toBe(0);
+    // Payer-email mismatch alone no longer strands a payment whose
+    // reference/amount/currency match; it is audited instead.
+    expect(res.status).toBe(200);
+    expect(fakeDb._transactionStatus('tx-ps-1')).toBe('success');
   });
 
-  it('rejects webhook with unknown transaction reference', async () => {
+  it('records and acks webhook with unknown transaction reference', async () => {
     const { POST } = await import('@/app/api/payments/webhook/paystack/route');
 
     const payload = {
@@ -345,7 +346,7 @@ describe('Paystack Webhook End-to-End Idempotency & Route Security', () => {
     };
 
     const res = await POST(createSignedRequest(payload));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 

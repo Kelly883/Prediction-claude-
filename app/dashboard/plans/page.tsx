@@ -35,19 +35,20 @@ export default function DashboardPlansPage() {
   const [selectedProvider, setSelectedProvider] = useState<'paystack' | 'flutterwave'>('paystack');
   const [processingPlanId, setProcessingPlanId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [autoRenewConsent, setAutoRenewConsent] = useState(false);
 
   useEffect(() => {
     Promise.allSettled([
       apiJson<Plan[]>('/api/plans'),
-      apiJson<{ subscription: Subscription | null }>('/api/me/subscription'),
+      apiJson<Subscription | null>('/api/me/subscription'),
     ])
       .then(([plansRes, subRes]) => {
         if (plansRes.status === 'fulfilled' && Array.isArray(plansRes.value)) {
           // Only show active plans configured by admin
           setPlans(plansRes.value.filter((p) => p.isActive));
         }
-        if (subRes.status === 'fulfilled' && subRes.value?.subscription) {
-          setSubscription(subRes.value.subscription);
+        if (subRes.status === 'fulfilled' && subRes.value) {
+          setSubscription(subRes.value);
         }
       })
       .finally(() => setLoading(false));
@@ -57,14 +58,30 @@ export default function DashboardPlansPage() {
     setProcessingPlanId(planId);
     setError(null);
     try {
-      const res = await apiJson<{ checkoutUrl: string }>('/api/payments/initialize', {
+      // One idempotency key per checkout intent: retries/double-clicks
+      // reuse it so the server returns the same checkout instead of
+      // creating a second payable transaction.
+      const intentKey = `checkout:${planId}:${selectedProvider}`;
+      let idempotencyKey = sessionStorage.getItem(intentKey);
+      if (!idempotencyKey) {
+        idempotencyKey = crypto.randomUUID();
+        sessionStorage.setItem(intentKey, idempotencyKey);
+      }
+      const res = await apiJson<{ checkoutUrl: string; alreadyPaid?: boolean }>('/api/payments/initialize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           planId,
           provider: selectedProvider,
+          idempotencyKey,
+          autoRenewConsent,
         }),
       });
+      if (res.alreadyPaid) {
+        sessionStorage.removeItem(intentKey);
+        window.location.href = '/dashboard';
+        return;
+      }
 
       if (res.checkoutUrl) {
         window.location.href = res.checkoutUrl;
@@ -97,6 +114,16 @@ export default function DashboardPlansPage() {
           </p>
         </div>
       )}
+
+      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginBottom: 20, fontSize: 14, color: 'var(--chalk-muted)', cursor: 'pointer' }}>
+        <input type="checkbox" checked={autoRenewConsent} onChange={(e) => setAutoRenewConsent(e.target.checked)} style={{ marginTop: 3 }} />
+        <span>
+          Automatically renew my subscription when it expires by charging my saved card at the
+          then-current plan price. I can cancel auto-renewal at any time from my dashboard and
+          keep access until the end of the paid period. If I leave this unchecked, I will only
+          be charged once for this purchase.
+        </span>
+      </label>
 
       {error && (
         <div className="card error-text" style={{ marginBottom: 24 }}>

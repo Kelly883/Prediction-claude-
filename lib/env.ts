@@ -133,6 +133,18 @@ export function validateProductionEnv(): void {
   if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
     problems.push('UPSTASH_REDIS_REST_URL/TOKEN are required in production');
   }
+  // Payment configuration: a production deploy missing provider keys must
+  // fail at boot, not at the first customer's checkout.
+  if (!env.PAYSTACK_SECRET_KEY) problems.push('PAYSTACK_SECRET_KEY is required in production');
+  if (!env.FLUTTERWAVE_SECRET_KEY) problems.push('FLUTTERWAVE_SECRET_KEY is required in production');
+  if (!env.FLUTTERWAVE_WEBHOOK_SECRET_HASH) problems.push('FLUTTERWAVE_WEBHOOK_SECRET_HASH is required in production');
+  if (!env.PAYMENT_TOKEN_ENCRYPTION_KEY) problems.push('PAYMENT_TOKEN_ENCRYPTION_KEY is required in production');
+  // Test/live key confusion guard. PAYMENTS_ALLOW_TEST_KEYS=true is the
+  // explicit escape hatch for sandbox testing on a production deploy.
+  if (process.env.PAYMENTS_ALLOW_TEST_KEYS !== 'true') {
+    if (env.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')) problems.push('PAYSTACK_SECRET_KEY is a TEST key in production');
+    if (env.FLUTTERWAVE_SECRET_KEY?.includes('_TEST')) problems.push('FLUTTERWAVE_SECRET_KEY is a TEST key in production');
+  }
   if (problems.length) {
     throw new Error(`Production environment validation failed:\n${problems.join('\n')}`);
   }

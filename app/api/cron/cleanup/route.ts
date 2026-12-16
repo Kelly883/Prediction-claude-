@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   }
 
   const now = new Date();
-  const results = { passwordResetTokensDeleted: 0, emailVerificationTokensDeleted: 0, sessionsDeleted: 0, errors: [] as string[] };
+  const results = { passwordResetTokensDeleted: 0, emailVerificationTokensDeleted: 0, sessionsDeleted: 0, subscriptionsExpired: 0, staleWebhookEvents: 0, errors: [] as string[] };
 
   try {
     const oldResetCutoff = new Date(now.getTime() - PASSWORD_RESET_TOKEN_RETENTION_HOURS * 60 * 60 * 1000);
@@ -48,6 +48,33 @@ export async function GET(req: NextRequest) {
     results.emailVerificationTokensDeleted = deleteVerificationResult.count;
   } catch (err) {
     results.errors.push(`email verification token cleanup failed: ${(err as Error).message}`);
+  }
+
+  try {
+    // Subscriptions past endAt without auto-renewal (or already cancelled)
+    // transition to expired so admin/reporting state is truthful.
+    const expired = await prisma.subscription.updateMany({
+      where: { status: 'active', autoRenew: false, endAt: { lt: now } },
+      data: { status: 'expired', renewalAuthCode: null },
+    });
+    results.subscriptionsExpired = expired.count;
+  } catch (err) {
+    results.errors.push(`subscription expiry failed: ${(err as Error).message}`);
+  }
+
+  try {
+    const db: any = prisma as any;
+    if (db.webhookEvent?.count) {
+      const stale = await db.webhookEvent.count({
+        where: { processedAt: null, receivedAt: { lt: new Date(now.getTime() - 60 * 60 * 1000) } },
+      });
+      results.staleWebhookEvents = stale;
+      if (stale > 0) {
+        console.error(`[webhook-inbox] ${stale} unprocessed webhook event(s) older than 1h — check /api/admin/payments/reconciliation`);
+      }
+    }
+  } catch (err) {
+    results.errors.push(`webhook inbox sweep failed: ${(err as Error).message}`);
   }
 
   try {

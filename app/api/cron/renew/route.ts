@@ -14,6 +14,8 @@ import { errorResponse, requireCronSecret } from '@/lib/rbac';
 import { decryptPaymentToken } from '@/lib/encryption';
 import { getRequestId } from '@/lib/request-id';
 import { isValidSubscriptionTransition } from '@/lib/subscription-state';
+import { writeAudit } from '@/lib/audit';
+import crypto from 'crypto';
 import type { PaymentProvider } from '@prisma/client';
 
 export const runtime = 'nodejs';
@@ -83,6 +85,8 @@ export async function GET(req: NextRequest) {
       ],
     },
     include: { plan: true, user: true },
+    orderBy: { endAt: 'asc' },
+    take: 200,
   });
 
   const results = {
@@ -95,6 +99,7 @@ export async function GET(req: NextRequest) {
   };
 
   for (const sub of dueSubs) {
+    if ((sub.user as any)?.deletedAt) continue; // never charge deleted accounts
     if (!sub.plan || !sub.user) {
       results.errors.push(`sub ${sub.id}: missing plan or user relation — skipped`);
       continue;
@@ -240,6 +245,13 @@ export async function GET(req: NextRequest) {
           results.retriesScheduled++;
           continue;
         }
+        if (outcome === 'not_found') {
+          // Reference was never created at the provider (e.g. failure
+          // before the charge call). No charge exists, so charging now
+          // with the same stable reference cannot double-charge. This
+          // breaks the previous reconciliation dead-end.
+          // Fall through to the charge block below.
+        } else
         // outcome === 'failed' → provider confirms NO charge occurred.
         if (priorStatus === 'processing' && !existingTx) {
           // Stale attempt never charged → safe to charge now (same reference).
@@ -250,6 +262,40 @@ export async function GET(req: NextRequest) {
           continue;
         }
       }
+
+      // 4b. Cancellation may have landed after the claim: re-check
+      // immediately before charging.
+      const fresh = await prisma.subscription.findUnique({ where: { id: sub.id }, select: { autoRenew: true, status: true } });
+      if (!fresh?.autoRenew || fresh.status !== 'active') {
+        await prisma.subscription.updateMany({
+          where: { id: sub.id, renewalStatus: 'processing', renewalReference: reference },
+          data: { renewalStatus: 'idle', renewalLockedAt: null },
+        }).catch(() => {});
+        continue;
+      }
+
+      // 4c. Persist the pending renewal transaction BEFORE charging so an
+      // uncertain outcome is visible/reconcilable by admins and the amount
+      // recorded is the amount charged (no FX-drift recompute later).
+      const obligationForTx = sub.billingObligationId ?? canonicalObligationId(sub.id, sub.endAt.getTime());
+      if (typeof (prisma.transaction as any).upsert === 'function') await prisma.transaction.upsert({
+        where: { providerReference: reference },
+        create: {
+          userId: sub.userId,
+          subscriptionId: sub.id,
+          planId: plan.id,
+          provider: sub.renewalProvider,
+          providerReference: reference,
+          obligationId: obligationForTx,
+          idempotencyKey: crypto.randomUUID(),
+          amount,
+          currency,
+          fxRateUsed: fxRateUsedNull,
+          status: 'pending',
+          autoRenewConsent: true,
+        },
+        update: {},
+      }).catch(() => {});
 
       // 5. Execute charge against the provider with the stable reference.
       const decryptedAuthCode = sub.renewalAuthCode.startsWith('v1:')
@@ -343,6 +389,7 @@ export async function GET(req: NextRequest) {
       });
 
       results.renewed++;
+      await writeAudit({ actorId: sub.userId, action: 'payment.renewal_charged', targetId: sub.id, metadata: { provider: sub.renewalProvider, reference, amount, currency } });
     } catch (err) {
       // UNCERTAIN OUTCOME (charge may have succeeded but the local commit failed,
       // or the network failed mid-request). Do NOT consume the definitive-failure
@@ -439,11 +486,12 @@ async function verifyRenewal(
   provider: PaymentProvider,
   reference: string,
 ): Promise<{
-  outcome: 'success' | 'failed' | 'unknown';
+  outcome: 'success' | 'failed' | 'unknown' | 'not_found';
   raw: unknown;
   record: { reference: string; amount: number; currency: string; customerEmail?: string } | null;
 }> {
   let conclusive = false;
+  let notFound = false;
   let verified = false;
   let status = 'unknown';
   let raw: unknown = null;
@@ -452,6 +500,7 @@ async function verifyRenewal(
     if (provider === 'paystack') {
       const v = await paystackVerifyTransaction({ reference });
       conclusive = v.conclusive;
+      notFound = (v as any).notFound === true;
       verified = v.verified;
       status = v.status;
       raw = v.raw;
@@ -459,6 +508,7 @@ async function verifyRenewal(
     } else {
       const v = await flutterwaveVerifyTransaction({ txRef: reference });
       conclusive = v.conclusive;
+      notFound = (v as any).notFound === true;
       verified = v.verified;
       status = v.status;
       raw = v.raw;
@@ -471,6 +521,11 @@ async function verifyRenewal(
 
   // A non-conclusive response (5xx, malformed, missing/partial record, or a
   // record for a different reference) is UNKNOWN.
+  if (notFound) {
+    // Provider definitively has no transaction for this reference: no
+    // charge ever happened under it. Distinct from inconclusive.
+    return { outcome: 'not_found', raw, record: null };
+  }
   if (!conclusive) {
     return { outcome: 'unknown', raw, record: null };
   }
@@ -526,8 +581,8 @@ async function enterReconciliation(sub: any, reference: string, message: string,
     sub.renewalStatus === 'reconciliation_required' && sub.renewalLockedAt
       ? sub.renewalLockedAt
       : new Date();
-  await prisma.subscription.update({
-    where: { id: sub.id },
+  await prisma.subscription.updateMany({
+    where: { id: sub.id, renewalStatus: { in: ['processing', 'reconciliation_required'] } },
     data: {
       lastRenewalError: message,
       renewalStatus: 'reconciliation_required',
@@ -549,8 +604,13 @@ async function applyDefinitiveFailure(
     await expireSubscription(sub, attempts, message, results);
     return;
   }
-  await prisma.subscription.update({
-    where: { id: sub.id },
+  // Dunning: tell the customer the charge failed and how to fix it.
+  try {
+    await sendRenewalReminderEmail(sub.user.email, `${getAppUrl()}/dashboard/plans`, sub.plan.name, sub.endAt.toDateString());
+  } catch {}
+  await writeAudit({ actorId: sub.userId, action: 'payment.renewal_failed', targetId: sub.id, metadata: { attempts, message } });
+  await prisma.subscription.updateMany({
+    where: { id: sub.id, renewalStatus: 'processing' },
     data: {
       renewalAttempts: attempts,
       lastRenewalError: message,
@@ -571,8 +631,9 @@ async function expireSubscription(
     results.errors.push(`sub ${sub.id}: invalid transition from ${sub.status} to expired`);
     return;
   }
-  await prisma.subscription.update({
-    where: { id: sub.id },
+  await writeAudit({ actorId: sub.userId, action: 'payment.renewal_expired', targetId: sub.id, metadata: { attempts, message } });
+  await prisma.subscription.updateMany({
+    where: { id: sub.id, status: 'active' },
     data: {
       status: 'expired',
       autoRenew: false,

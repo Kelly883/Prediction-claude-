@@ -20,7 +20,7 @@ vi.mock('@/lib/rbac', async (importOriginal) => {
 });
 
 vi.mock('@/lib/audit', () => ({
-  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}).mockResolvedValue({ id: 'audit-1' }),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => ({ id: 'audit-1' })),
 }));
 
 vi.mock('@/lib/ratelimit', () => ({

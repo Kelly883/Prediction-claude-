@@ -21,7 +21,7 @@ type PredictionView = {
   bookingCode?: string;
   items?: { id: string; match: string; prediction: string }[];
 };
-type PaymentView = { id: string; amount: string; currency: string; status: string; provider: string; createdAt: string };
+type PaymentView = { id: string; amount: string; currency: string; status: string; provider: string; providerReference?: string; createdAt: string };
 
 export default function DashboardPage() {
   const [me, setMe] = useState<Me | null>(null);
@@ -194,6 +194,7 @@ export default function DashboardPage() {
                     <th>Provider</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Reference</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -204,7 +205,14 @@ export default function DashboardPage() {
                       <td className="mono">{p.currency} {Number(p.amount).toLocaleString()}</td>
                       <td style={{ textTransform: 'capitalize', color: p.status === 'success' ? 'var(--floodlight)' : p.status === 'failed' ? 'var(--card-red)' : 'var(--chalk-muted)' }}>
                         {p.status}
+                        {p.status === 'pending' && (
+                          <div style={{ fontSize: 12, textTransform: 'none' }}>Awaiting provider confirmation — if you were debited, it will activate automatically or contact support with the reference.</div>
+                        )}
+                        {(p.status === 'refunded' || p.status === 'reversed') && (
+                          <div style={{ fontSize: 12, textTransform: 'none' }}>Refunded/reversed by the provider; access from this payment has ended.</div>
+                        )}
                       </td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--chalk-muted)' }}>{p.providerReference}</td>
                     </tr>
                   ))}
                 </tbody>

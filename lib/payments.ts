@@ -79,11 +79,37 @@ export function sanitizeRawPayload(payload: unknown): unknown {
 // Implements design doc Section 5.2 (Payment + Entitlement Activation) and
 // the early-renewal rule from PRD Section 9: newEnd = max(currentEnd, now) + planDuration.
 
+export const AUTO_RENEW_TERMS_VERSION = '2026-12-16';
+
 export async function initializePayment(
   userId: string,
   planId: string,
   provider: 'paystack' | 'flutterwave' = 'paystack',
+  options: { idempotencyKey?: string; autoRenewConsent?: boolean } = {},
 ) {
+  // Checkout idempotency: a client-generated key identifies one checkout
+  // intent. Replays (double-click, network retry, back button) return the
+  // original transaction/checkout instead of creating a second payable
+  // checkout. The unique constraint on idempotencyKey is the DB backstop.
+  if (options.idempotencyKey) {
+    const existing = await prisma.transaction.findUnique({
+      where: { idempotencyKey: options.idempotencyKey },
+    });
+    if (existing) {
+      if (existing.userId !== userId || existing.planId !== planId || existing.provider !== provider) {
+        throw new ApiError(409, 'Idempotency key already used for a different checkout');
+      }
+      if (existing.checkoutUrl && existing.status === 'pending') {
+        return { transactionId: existing.id, amount: Number(existing.amount), currency: existing.currency, checkoutUrl: existing.checkoutUrl, reused: true };
+      }
+      if (existing.status === 'success') {
+        return { transactionId: existing.id, amount: Number(existing.amount), currency: existing.currency, checkoutUrl: existing.checkoutUrl ?? '', alreadyPaid: true };
+      }
+      // Pending without a checkout URL (uncertain init): fall through and
+      // re-initialize with the SAME reference below by reusing the row.
+      return resumeCheckout(existing);
+    }
+  }
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
   const plan = await prisma.plan.findUniqueOrThrow({ where: { id: planId } });
 
@@ -98,9 +124,9 @@ export async function initializePayment(
   // (both Paystack and Flutterwave echo back whatever reference/tx_ref we
   // send in their webhook payload), so there's no need to create a
   // placeholder reference and rewrite it after the fact.
-  const idempotencyKey = crypto.randomUUID();
+  const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
   const reference = `pp_${idempotencyKey}`;
-  const callbackUrl = `${requireAppUrl()}/payments/callback?provider=${provider}`;
+  const callbackUrl = `${requireAppUrl().replace(/\/$/, '')}/payments/callback?provider=${provider}`;
 
   // P-02: Persist the internal pending transaction BEFORE contacting the
   // provider. If this insert fails we must not create a provider checkout —
@@ -118,8 +144,20 @@ export async function initializePayment(
       currency,
       fxRateUsed,
       status: 'pending',
+      autoRenewConsent: options.autoRenewConsent === true,
     },
+  }).catch(async (err: any) => {
+    // Concurrent identical checkout intents race on the unique
+    // idempotencyKey: the loser reuses the winner's transaction.
+    if (err?.code === 'P2002' && options.idempotencyKey) {
+      const winner = await prisma.transaction.findUnique({ where: { idempotencyKey: options.idempotencyKey } });
+      if (winner && winner.userId === userId) return winner;
+    }
+    throw err;
   });
+  if ((tx as any).checkoutUrl) {
+    return { transactionId: tx.id, amount: Number(tx.amount), currency: tx.currency, checkoutUrl: (tx as any).checkoutUrl, reused: true };
+  }
 
   let checkoutUrl: string;
   try {
@@ -159,7 +197,37 @@ export async function initializePayment(
     throw err;
   }
 
+  try { await prisma.transaction.update({ where: { id: tx.id }, data: { checkoutUrl } }); } catch {}
   return { transactionId: tx.id, amount, currency, checkoutUrl };
+}
+
+/** Re-initialize a pending transaction that never got a checkout URL, reusing its original reference so the provider dedupes. */
+async function resumeCheckout(tx: any) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: tx.userId } });
+  const provider = tx.provider as 'paystack' | 'flutterwave';
+  const callbackUrl = `${requireAppUrl().replace(/\/$/, '')}/payments/callback?provider=${provider}`;
+  let checkoutUrl: string;
+  if (provider === 'paystack') {
+    const { authorizationUrl } = await paystackInitialize({
+      email: user.email,
+      amountMinorUnits: toMinorUnits(Number(tx.amount), tx.currency),
+      currency: tx.currency,
+      reference: tx.providerReference,
+      callbackUrl,
+    });
+    checkoutUrl = authorizationUrl;
+  } else {
+    const { paymentLink } = await flutterwaveInitialize({
+      txRef: tx.providerReference,
+      amount: Number(tx.amount),
+      currency: tx.currency,
+      redirectUrl: callbackUrl,
+      customerEmail: user.email,
+    });
+    checkoutUrl = paymentLink;
+  }
+  try { await prisma.transaction.update({ where: { id: tx.id }, data: { checkoutUrl } }); } catch {}
+  return { transactionId: tx.id, amount: Number(tx.amount), currency: tx.currency, checkoutUrl, reused: true };
 }
 
 export async function resolvePrice(
@@ -171,14 +239,23 @@ export async function resolvePrice(
   // both as Nigeria so those accounts are billed in NGN, not converted USD.
   const normalizedCountry = (userCountry ?? '').trim().toUpperCase();
   const isNigeria = normalizedCountry === 'NG' || normalizedCountry === 'NIGERIA';
-  if (isNigeria) return { amount: Number(plan.priceNGN), currency: 'NGN' };
+  if (isNigeria) return { amount: roundToMinorUnits(Number(plan.priceNGN)), currency: 'NGN' };
 
-  if (plan.priceUSDOverride) return { amount: Number(plan.priceUSDOverride), currency: 'USD' };
+  if (plan.priceUSDOverride != null && Number(plan.priceUSDOverride) > 0) return { amount: roundToMinorUnits(Number(plan.priceUSDOverride)), currency: 'USD' };
 
   const rate = await getFxRate('NGN', 'USD');
   const markup = Number(plan.fxMarkupPercent ?? 0) / 100;
-  const amount = Number(plan.priceNGN) * rate * (1 + markup);
+  // Round ONCE to minor units (2dp) so the stored Decimal, the provider
+  // charge, and verification all agree exactly. Unrounded floats previously
+  // disagreed at boundaries (DB 2.68 vs Paystack 267 minor units) and
+  // stranded legitimately paid charges in mismatch-pending.
+  const amount = roundToMinorUnits(Number(plan.priceNGN) * rate * (1 + markup));
   return { amount, currency: 'USD', fxRateUsed: rate };
+}
+
+/** Round a major-unit amount to exact minor units (2dp), half-up. */
+export function roundToMinorUnits(amount: number): number {
+  return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
 /** Paystack wants amounts in the smallest currency unit (kobo/cents); Flutterwave wants major units. */
@@ -245,6 +322,8 @@ export async function handleVerifiedWebhook(params: {
     params.overrideMismatch === true && params.status === 'success';
   if (
     tx.status === 'success' ||
+    tx.status === 'refunded' ||
+    tx.status === 'reversed' ||
     ((tx.status === 'failed' || tx.status === 'cancelled') && !canRecoverTerminal)
   ) {
     return tx;
@@ -258,10 +337,16 @@ export async function handleVerifiedWebhook(params: {
   const userMatches =
     !params.customerEmail || !tx.user?.email || params.customerEmail.toLowerCase().trim() === tx.user.email.toLowerCase().trim();
 
+  if (params.status === 'success' && !userMatches && amountMatches && currencyMatches) {
+    // Payer-email mismatch alone (e.g. edited at Flutterwave checkout) does
+    // not strand a payment whose reference+amount+currency bind it to this
+    // account; record it for review instead.
+    await writeAudit({ actorId: tx.userId, action: 'payment.payer_email_mismatch', targetId: tx.id, metadata: {} });
+  }
   if (
     params.status === 'success' &&
     !params.overrideMismatch &&
-    (!amountMatches || !currencyMatches || !userMatches)
+    (!amountMatches || !currencyMatches)
   ) {
     // A verified successful charge that doesn't match our record means money
     // moved but we can't safely auto-activate (wrong amount, currency, or
@@ -346,12 +431,18 @@ async function activateOrRenewSubscription(
   const plan = await db.plan.findUnique({ where: { id: tx.planId } });
   if (!plan) throw new Error(`activateOrRenewSubscription: plan ${tx.planId} not found`);
 
+  // Serialize activation per user so concurrent first payments cannot both
+  // create an active subscription (the partial unique index is the backstop).
+  if (typeof (db as any).$executeRawUnsafe === 'function') {
+    await (db as any).$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `activate:${userId}`).catch(() => {});
+  }
+  const consent = (tx as any).autoRenewConsent === true;
   const existing = await db.subscription.findFirst({ where: { userId, status: 'active' }, orderBy: { endAt: 'desc' } });
   if (!existing) {
     // No existing subscription — create new one (first payment)
     const now = new Date();
     const durationMs = plan.durationDays * 24 * 60 * 60 * 1000;
-    const encryptedRenewalAuthCode = renewalToken ? encryptPaymentToken(renewalToken) : undefined;
+    const encryptedRenewalAuthCode = renewalToken && consent ? encryptPaymentToken(renewalToken) : undefined;
     const renewalFields = {
       renewalAttempts: 0,
       lastRenewalError: null,
@@ -365,7 +456,9 @@ async function activateOrRenewSubscription(
         userId,
         planId: tx.planId,
         status: 'active',
-        autoRenew: true,
+        autoRenew: consent,
+        autoRenewConsentAt: consent ? now : null,
+        autoRenewTermsVersion: consent ? AUTO_RENEW_TERMS_VERSION : null,
         startAt: now,
         endAt: new Date(now.getTime() + durationMs),
         ...renewalFields,
@@ -420,6 +513,25 @@ async function activateOrRenewSubscription(
   // identity. The transaction was created during initializePayment with a
   // provider-reference-derived obligationId; we correct it here so webhook
   // and cron converge on the same obligation identity for the same obligation.
+  const obligationOwner = await db.transaction.findUnique({ where: { obligationId }, select: { id: true, resultingEndAt: true } });
+  if (obligationOwner && obligationOwner.id !== transactionId) {
+    // Another transaction (cron renewal or a second manual payment) already
+    // owns this billing obligation. Aligning would throw P2002 and strand
+    // this paid transaction in pending forever. If entitlement was already
+    // applied for the obligation, this payment is a duplicate for the same
+    // period: keep it success (already transitioned), flag for refund
+    // review, and do not extend again.
+    if (obligationOwner.resultingEndAt) {
+      await writeAudit({
+        actorId: userId,
+        action: 'payment.duplicate_obligation_paid',
+        targetId: transactionId,
+        metadata: { obligationId, otherTransactionId: obligationOwner.id },
+      });
+      return;
+    }
+    throw new ApiError(409, 'Billing obligation already claimed by another transaction; reconciliation required');
+  }
   await db.transaction.update({
     where: { id: transactionId },
     data: { obligationId },
@@ -441,12 +553,15 @@ async function activateOrRenewSubscription(
     now,
   });
 
-  // Update renewal fields if renewalToken provided
-  if (renewalToken) {
+  // Update renewal fields if renewalToken provided and consented
+  if (renewalToken && consent) {
     const encryptedRenewalAuthCode = encryptPaymentToken(renewalToken);
     await db.subscription.update({
       where: { id: existing.id },
       data: {
+        autoRenew: true,
+        autoRenewConsentAt: now,
+        autoRenewTermsVersion: AUTO_RENEW_TERMS_VERSION,
         renewalProvider: provider,
         renewalAuthCode: encryptedRenewalAuthCode,
         renewalAttempts: 0,
@@ -616,20 +731,29 @@ async function applyEntitlementIfNotApplied(
   //    subscription extends from now; an active one extends from its current
   //    expiry. Concurrent extensions are serialized by the row lock.
   //    Renewal fields are reset on successful entitlement application.
-  await db.$executeRawUnsafe(
+  const rowsAffected = await db.$executeRawUnsafe(
     `UPDATE "Subscription"
-       SET "endAt" = GREATEST("endAt", $1::timestamptz) + ($2 * interval '1 day'),
+       SET "planId" = $4,
+           "endAt" = GREATEST("endAt", $1::timestamptz) + ($2 * interval '1 day'),
            "updatedAt" = $1::timestamptz,
            "renewalStatus" = 'idle',
            "renewalLockedAt" = NULL,
            "renewalReference" = NULL,
            "renewalAttempts" = 0,
-           "lastRenewalError" = NULL
+           "lastRenewalError" = NULL,
+           "renewalReminderSentAt" = NULL
      WHERE "id" = $3 AND "status" = 'active'`,
     params.now,
     params.plan.durationDays,
     params.subscriptionId,
+    params.plan.id,
   );
+  if (typeof rowsAffected === 'number' && rowsAffected === 0) {
+    // Subscription was not active (cancelled/expired between read and
+    // update): entitlement was NOT granted. Fail the whole transaction so
+    // the payment stays recoverable instead of recording a phantom grant.
+    throw new ApiError(409, 'Subscription is not active; entitlement not applied');
+  }
 
   // 6. Read resulting expiry and persist to audit fields.
   const updatedSub = await db.subscription.findUnique({
@@ -706,8 +830,14 @@ export function canonicalObligationIdFromReference(
 export async function cancelAutoRenew(userId: string) {
   const sub = await prisma.subscription.findFirst({ where: { userId, status: 'active' }, orderBy: { endAt: 'desc' } });
   if (!sub) throw new ApiError(400, 'No active subscription');
-  // Access persists until endAt — only future renewals stop.
-  return prisma.subscription.update({ where: { id: sub.id }, data: { autoRenew: false } });
+  // Access persists until endAt — only future renewals stop. Cancel every
+  // active subscription (defence against legacy duplicates) and erase the
+  // stored reusable token so it cannot be charged or leaked later.
+  await prisma.subscription.updateMany({
+    where: { userId, status: 'active' },
+    data: { autoRenew: false, renewalAuthCode: null, renewalProvider: null },
+  });
+  return prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
 }
 
 export function verifyPaystackSignature(rawBody: string, signature: string | null): boolean {

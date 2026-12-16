@@ -48,19 +48,34 @@ export async function canView(userId: string | null, post: PredictionPost): Prom
 
   if (post.freeUntil && now < post.freeUntil) return true;
 
+  // Renewal grace period: a customer whose auto-renewal charge is being
+  // retried/reconciled keeps access for up to 3 days past endAt, so a
+  // transient card/provider failure does not instantly cut off a paying
+  // subscriber. Grace ends when the retry budget is exhausted (the cron
+  // then expires the subscription) or the customer cancels auto-renew.
+  const graceCutoff = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
+  const inGrace = (sub: any) =>
+    sub &&
+    (sub.endAt > now ||
+      (sub.autoRenew &&
+        sub.endAt > graceCutoff &&
+        ['failed', 'processing', 'reconciliation_required'].includes(sub.renewalStatus)));
+
   if ((post.visibility === 'subscribers' || post.visibility === 'plan_specific') && post.planIds && post.planIds.length > 0) {
     const activeSub = await prisma.subscription.findFirst({
-      where: { userId, status: 'active', endAt: { gt: now }, planId: { in: post.planIds } },
+      where: { userId, status: 'active', endAt: { gt: graceCutoff }, planId: { in: post.planIds } },
+      orderBy: { endAt: 'desc' },
     });
-    if (activeSub) return true;
+    if (inGrace(activeSub)) return true;
     return false;
   }
 
   const activeSub = await prisma.subscription.findFirst({
-    where: { userId, status: 'active', endAt: { gt: now } },
+    where: { userId, status: 'active', endAt: { gt: graceCutoff } },
     include: { plan: true },
     orderBy: { endAt: 'desc' },
   });
+  if (!inGrace(activeSub)) return false;
 
   if (activeSub?.plan) {
     if (activeSub.plan.accessScope === 'all') return true;
