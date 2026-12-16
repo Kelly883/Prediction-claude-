@@ -45,6 +45,8 @@ export async function POST(req: NextRequest) {
       where: { id: user.sub },
       data: { twoFactorEnabled: false, twoFactorSecret: null },
     });
+    // Leftover recovery codes must not become valid again if 2FA is re-enabled.
+    await prisma.twoFactorRecoveryCode.deleteMany({ where: { userId: user.sub } });
 
     await writeAudit({
       actorId: user.sub,

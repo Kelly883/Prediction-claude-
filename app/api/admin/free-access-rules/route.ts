@@ -14,7 +14,7 @@ export const runtime = 'nodejs';
 export async function GET(req: NextRequest) {
   try {
     await requirePermission(req, PERMISSIONS.pages.freeAccess);
-    const rules = await prisma.freeAccessRule.findMany({ orderBy: { createdAt: 'desc' } });
+    const rules = await prisma.freeAccessRule.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
     return NextResponse.json(rules);
   } catch (err) {
     return errorResponse(err);

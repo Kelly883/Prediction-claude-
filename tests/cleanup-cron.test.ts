@@ -13,7 +13,7 @@ import { GET as cleanupGet } from '@/app/api/cron/cleanup/route';
 describe('cleanup cron', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.CRON_SECRET = 'test-cron-secret';
+    process.env.CRON_SECRET = 'test-cron-secret-at-least-32-chars-long';
   });
 
   it('returns 401 without cron secret', async () => {
@@ -28,7 +28,7 @@ describe('cleanup cron', () => {
     mockPrisma.userSession.deleteMany.mockResolvedValue({ count: 7 });
 
     const req = new Request('http://localhost/api/cron/cleanup', {
-      headers: { authorization: 'Bearer test-cron-secret' },
+      headers: { authorization: 'Bearer test-cron-secret-at-least-32-chars-long' },
     });
     const res = await cleanupGet(req as any);
     const json = await res.json();
@@ -45,7 +45,7 @@ describe('cleanup cron', () => {
     mockPrisma.userSession.deleteMany.mockResolvedValue({ count: 1 });
 
     const req = new Request('http://localhost/api/cron/cleanup', {
-      headers: { authorization: 'Bearer test-cron-secret' },
+      headers: { authorization: 'Bearer test-cron-secret-at-least-32-chars-long' },
     });
     const res = await cleanupGet(req as any);
     const json = await res.json();

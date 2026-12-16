@@ -73,6 +73,13 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: () => '127.0.0.1',
 }));
@@ -82,7 +89,7 @@ vi.mock('@/lib/csrf', () => ({
   requireCsrf: vi.fn(),
 }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 vi.mock('@/lib/twofactor', () => ({
   verifyTotpCode: vi.fn().mockReturnValue(true),

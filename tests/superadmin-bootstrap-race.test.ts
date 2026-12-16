@@ -15,6 +15,12 @@ vi.mock('@/lib/redis', () => ({ redis: mockRedis }));
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(true),
+  csvUploadLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
+  authLimiter: {},
   bootstrapLimiter: {},
   bootstrapVerifyLimiter: {},
   getClientIp: vi.fn().mockReturnValue('127.0.0.1'),
@@ -25,7 +31,7 @@ vi.mock('@/lib/csrf', () => ({
   requireCsrf: vi.fn(),
 }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 vi.mock('@/lib/twofactor', () => ({
   verifyTotpCode: vi.fn().mockReturnValue(true),

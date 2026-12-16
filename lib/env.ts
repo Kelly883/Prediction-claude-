@@ -6,7 +6,7 @@ function emptyToUndefined<T extends z.ZodTypeAny>(schema: T) {
 
 const CoreEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: emptyToUndefined(z.string().url('DATABASE_URL must be a valid URL').optional()),
+  DATABASE_URL: z.string().url('DATABASE_URL must be a valid URL'),
   DIRECT_URL: emptyToUndefined(z.string().url('DIRECT_URL must be a valid URL').optional()),
   CRON_SECRET: z.string().min(32, 'CRON_SECRET must be at least 32 characters'),
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be >= 32 characters'),
@@ -83,16 +83,7 @@ let cachedCore: z.infer<typeof CoreEnvSchema> | null = null;
 
 function parseCore(): z.infer<typeof CoreEnvSchema> {
   if (cachedCore && process.env.NODE_ENV !== 'test') return cachedCore;
-  const envInput =
-    process.env.NODE_ENV !== 'test' && !process.env.VITEST
-      ? {
-          ...process.env,
-          CRON_SECRET: process.env.CRON_SECRET || 'ai-studio-preview-cron-secret-32chars-min',
-          JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || 'ai-studio-preview-jwt-access-secret-32chars',
-          JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'ai-studio-preview-jwt-refresh-secret-32char',
-        }
-      : process.env;
-  const result = CoreEnvSchema.safeParse(envInput);
+  const result = CoreEnvSchema.safeParse(process.env);
   if (!result.success) {
     const missing = result.error.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join('\n');
     throw new Error(`Core environment validation failed:\n${missing}`);
@@ -110,8 +101,41 @@ export function getEnv(): Env {
 export function requireAppUrl(): string {
   const raw = process.env.APP_URL || getEnv().APP_URL || '';
   if (!raw) throw new Error('APP_URL is required');
-  if (!/^https?:\/\//i.test(raw)) return `https://${raw}`;
-  return raw;
+  const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  if (process.env.NODE_ENV === 'production' && !url.startsWith('https://')) {
+    throw new Error('APP_URL must use https in production');
+  }
+  return url;
+}
+
+/**
+ * Fail-fast production configuration check, invoked from instrumentation.ts
+ * at server startup. Previously validation was lazy (only when getEnv() was
+ * called from auth/payment paths), so a misconfigured deploy booted
+ * "healthy" and failed later per-request — or worse, silently degraded.
+ */
+export function validateProductionEnv(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+  const env = getEnv(); // core schema: DB URL, JWT secrets >=32, CRON_SECRET >=32
+  const problems: string[] = [];
+  if (!env.DIRECT_URL) problems.push('DIRECT_URL is required in production');
+  if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+    problems.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ');
+  }
+  if (!env.APP_URL) problems.push('APP_URL is required in production');
+  else if (!/^https:\/\//i.test(env.APP_URL)) problems.push('APP_URL must use https in production');
+  if (!env.S3_BUCKET || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY) {
+    problems.push('S3_BUCKET/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY are required in production');
+  }
+  if (env.S3_ENDPOINT && !env.S3_ENDPOINT.startsWith('https://')) {
+    problems.push('S3_ENDPOINT must use https in production');
+  }
+  if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
+    problems.push('UPSTASH_REDIS_REST_URL/TOKEN are required in production');
+  }
+  if (problems.length) {
+    throw new Error(`Production environment validation failed:\n${problems.join('\n')}`);
+  }
 }
 
 export function getBaseUrl(): string {

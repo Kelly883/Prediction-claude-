@@ -19,7 +19,7 @@ vi.mock('@/lib/csrf', () => ({
   requireCsrf: vi.fn(),
 }));
 
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 
 function makeRequest(body: any) {
   return new NextRequest('http://localhost:3000/api/admin/users/user-1/permissions', {
@@ -45,14 +45,14 @@ describe('PATCH /api/admin/users/[id]/permissions', () => {
     mockPrisma.user.update.mockImplementation(({ data }: any) => Promise.resolve({ id: 'user-1', ...data }));
 
     const { PATCH } = await import('@/app/api/admin/users/[id]/permissions/route');
-    const res = await PATCH(makeRequest({ permissions: ['admin.pages.plans', 'admin.pages.users'] }), {
+    const res = await PATCH(makeRequest({ permissions: ['pages.plans', 'pages.users'] }), {
       params: Promise.resolve({ id: 'user-1' }),
     });
     const body = await res.json();
 
     expect(res.status).toBe(200);
     expect(body.role).toBe('admin');
-    expect(body.permissions).toEqual(['admin.pages.plans', 'admin.pages.users']);
+    expect(body.permissions).toEqual(['pages.plans', 'pages.users']);
   });
 
   it('still correctly sets permissions to [] when actually demoting an admin to user', async () => {

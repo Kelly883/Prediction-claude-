@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSameOrigin } from '@/lib/csrf';
 import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail, getAppUrl } from '@/lib/email';
 import { checkRateLimit, authLimiter, getClientIp, normalizeIdentifier } from '@/lib/ratelimit';
@@ -11,6 +12,7 @@ const TOKEN_TTL_MINUTES = 30;
 
 export async function POST(req: NextRequest) {
   try {
+    requireSameOrigin(req);
     const ip = getClientIp(req);
     const { email } = await req.json();
 
@@ -43,7 +45,14 @@ export async function POST(req: NextRequest) {
       message: 'If an account exists for that email, a reset link has been sent.',
     });
 
-    if (!user) return genericResponse;
+    if (!user || user.deletedAt) return genericResponse;
+
+    // Invalidate any existing unexpired reset tokens for this account so only
+    // the most recently requested token remains valid.
+    await prisma.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    });
 
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -57,13 +66,7 @@ export async function POST(req: NextRequest) {
     try {
       await sendPasswordResetEmail(user.email, resetUrl, TOKEN_TTL_MINUTES);
     } catch (emailErr) {
-      // Don't fail the request over email delivery — log it, and in
-      // non-production surface the link directly so this is testable
-      // without a configured Resend account.
       console.error('Failed to send password reset email', emailErr);
-      if (process.env.NODE_ENV !== 'production') {
-        return NextResponse.json({ message: 'Email not configured — dev mode reset link below.', devResetUrl: resetUrl });
-      }
     }
 
     return genericResponse;

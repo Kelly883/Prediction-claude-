@@ -16,7 +16,7 @@ const mockRbac = vi.hoisted(() => ({
 }));
 
 const mockAudit = vi.hoisted(() => ({
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
 }));
 
 const mockRateLimit = vi.hoisted(() => ({
@@ -147,7 +147,7 @@ describe('POST /api/admin/admins', () => {
       permissions: [],
     });
 
-    const req = makeReq({ name: 'Test Admin', email: 'admin@test.com', password: 'my-secret-password' });
+    const req = makeReq({ name: 'Test Admin', email: 'admin@test.com', password: 'My-secret-password1' });
     const res = await createAdminPost(req);
     expect(res.status).toBe(201);
   });
@@ -164,7 +164,7 @@ describe('POST /api/admin/admins', () => {
 
     const req = makeReq({ name: 'Test Admin', email: 'admin@test.com' });
     await createAdminPost(req);
-    expect(mockAudit.writeAudit).toHaveBeenCalledWith(
+    expect(mockAudit.writeAuditStrict).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'admin.create',
         targetId: 'admin-1',

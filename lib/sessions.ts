@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest } from 'next/server';
 import { prisma } from './prisma';
+import { getClientIp } from './ratelimit';
 
 const ANOMALY_DEVICE_THRESHOLD = 3; // distinct devices within the window below is flagged, not blocked
 const ANOMALY_WINDOW_HOURS = 24;
@@ -8,7 +9,7 @@ const MAX_CONCURRENT_SESSIONS = 5;
 
 function fingerprint(req: NextRequest): { fingerprint: string; ip: string } {
   const ua = req.headers.get('user-agent') ?? 'unknown';
-  const ip = req.headers.get('x-forwarded-for') ?? 'unknown';
+  const ip = getClientIp(req);
   // Deliberately fingerprint on user-agent only, not IP — IP changes
   // constantly on mobile networks and would make this useless as a "same
   // device" signal. IP is still stored per-session for the admin view.

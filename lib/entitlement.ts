@@ -13,7 +13,12 @@ export async function canView(userId: string | null, post: PredictionPost): Prom
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || user.deletedAt) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.role === 'superadmin') return true;
+
+  // Unpublished content (draft/scheduled) is never visible to ordinary
+  // users, even entitled subscribers who learn the post/media UUID.
+  // Archived posts remain viewable under the normal entitlement rules.
+  if (post.status !== 'published' && post.status !== 'archived') return false;
 
   const now = new Date();
 

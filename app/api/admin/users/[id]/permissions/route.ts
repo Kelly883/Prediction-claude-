@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireSuperAdmin, errorResponse, ApiError } from '@/lib/rbac';
-import { writeAudit } from '@/lib/audit';
+import { writeAuditStrict } from '@/lib/audit';
 import { PERMISSIONS, ALL_PERMISSIONS } from '@/lib/permissions';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
 
@@ -45,11 +45,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       throw new ApiError(403, 'Cannot modify another super admin');
     }
 
+    if (role !== undefined && role !== 'admin' && role !== 'user' && role !== 'superadmin') {
+      throw new ApiError(400, 'Invalid role');
+    }
+    if (permissions !== undefined && !Array.isArray(permissions)) {
+      throw new ApiError(400, 'permissions must be an array');
+    }
     if (role === 'superadmin') {
       throw new ApiError(403, 'Cannot assign superadmin role. Only one super admin is allowed.');
     }
 
-    if (role === 'admin' && Array.isArray(permissions)) {
+    if (Array.isArray(permissions)) {
       const invalidPerms = permissions.filter((p) => !ALL_PERMISSIONS.includes(p as any));
       if (invalidPerms.length > 0) {
         throw new ApiError(400, `Invalid permissions: ${invalidPerms.join(', ')}`);
@@ -75,6 +81,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // "update this admin's permissions" feature this endpoint exists
         // for.
         role: effectiveRole,
+        // Role/permission changes revoke outstanding sessions immediately.
+        ...(effectiveRole !== targetUser.role ? { tokenVersion: { increment: 1 } } : {}),
         permissions: effectiveRole === 'admin' && Array.isArray(permissions) ? permissions : [],
         grantedBy: superAdmin.sub,
         grantedAt: new Date(),
@@ -90,7 +98,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       },
     });
 
-    await writeAudit({
+    await writeAuditStrict({
       actorId: superAdmin.sub,
       action: 'admin.permission_change',
       targetId: updated.id,

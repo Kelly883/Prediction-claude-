@@ -43,6 +43,12 @@ function makeFakeDb() {
       findUnique: vi.fn(async ({ where }: any) => {
         return resetTokens.get(where.tokenHash) ?? null;
       }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const t = resetTokens.get(where.id);
+        if (!t || t.usedAt) return { count: 0 };
+        resetTokens.set(where.id, { ...t, ...data });
+        return { count: 1 };
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const t = resetTokens.get(where.id);
         const updated = { ...t, ...data };
@@ -84,6 +90,13 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: () => '127.0.0.1',
 }));

@@ -14,7 +14,7 @@ vi.mock('@/lib/fx', () => ({ getFxRate: vi.fn().mockResolvedValue(1600) }));
 vi.mock('@/lib/providers/paystack', () => mockPaystack);
 vi.mock('@/lib/providers/flutterwave', () => mockFlutterwave);
 vi.mock('@/lib/encryption', () => ({ encryptPaymentToken: vi.fn((t: string) => `enc(${t})`) }));
-vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}) }));
 vi.mock('@/lib/env', () => ({
   requireAppUrl: () => 'https://app.test',
   requirePaystack: vi.fn(),

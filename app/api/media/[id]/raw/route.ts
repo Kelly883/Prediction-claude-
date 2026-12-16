@@ -1,32 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, errorResponse } from '@/lib/rbac';
-import { getMediaBuffer } from '@/lib/media';
-import { prisma } from '@/lib/prisma';
-import { canView } from '@/lib/entitlement';
+import { getViewerMediaBuffer } from '@/lib/media';
+import { checkRateLimit, defaultLimiter } from '@/lib/ratelimit';
 
 export const runtime = 'nodejs';
 
+// Authenticated media proxy. getViewerMediaBuffer re-checks entitlement
+// server-side and serves ordinary viewers only their own watermarked copy;
+// the clean original is never exposed here.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await requireUser(req);
+    if (!(await checkRateLimit(defaultLimiter, user.sub))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
     const { id } = await params;
-
-    const asset = await prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) {
-      return NextResponse.json({ error: 'Media not found' }, { status: 404 });
-    }
-
-    const post = await prisma.predictionPost.findUnique({ where: { id: asset.postId } });
-    if (!post) {
-      return NextResponse.json({ error: 'Post not found' }, { status: 404 });
-    }
-
-    const allowed = await canView(user.sub, post);
-    if (!allowed) {
-      return NextResponse.json({ error: 'Not authorized to view this media' }, { status: 403 });
-    }
-
-    const { buffer, mimeType } = await getMediaBuffer(id);
+    const { buffer, mimeType } = await getViewerMediaBuffer(user.sub, id);
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
@@ -34,7 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         'Content-Type': mimeType,
         'Content-Length': buffer.length.toString(),
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (err) {

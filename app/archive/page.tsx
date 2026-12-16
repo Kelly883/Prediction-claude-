@@ -4,7 +4,7 @@ import Footer from '@/components/Footer';
 import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { buildMetadata } from '@/lib/seo/metadata';
-import { breadcrumbJsonLd, ORG_JSON_LD } from '@/lib/seo/structured-data';
+import { breadcrumbJsonLd, ORG_JSON_LD, serializeJsonLd } from '@/lib/seo/structured-data';
 import ArchiveClient from './_archive-client';
 
 export const metadata: Metadata = buildMetadata({
@@ -98,11 +98,11 @@ export default async function PublicArchivePage({ searchParams }: PageProps) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_JSON_LD) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(ORG_JSON_LD) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
       />
 
       <Header />

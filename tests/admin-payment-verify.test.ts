@@ -32,7 +32,7 @@ const mockFlutterwave = vi.hoisted(() => ({
 }));
 
 const mockAudit = vi.hoisted(() => ({
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
 }));
 
 vi.mock('@/lib/prisma', () => ({ prisma: mockPrisma }));

@@ -15,11 +15,28 @@ function makeFakeDb() {
   const db: any = {
     user: {
       findUnique: vi.fn(async ({ where }: any) => users.get(where.id) ?? null),
+      update: vi.fn(async ({ where, data }: any) => {
+        const u = users.get(where.id);
+        const next = { ...u };
+        for (const [k, v] of Object.entries(data)) {
+          next[k] = v && typeof v === 'object' && 'increment' in (v as any)
+            ? (u[k] ?? 0) + (v as any).increment
+            : v;
+        }
+        users.set(where.id, next);
+        return next;
+      }),
     },
     userSession: {
       findMany: vi.fn(async ({ where }: any) =>
         [...sessions.values()].filter((s: any) => s.userId === where.userId)
       ),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        for (const [id, s] of sessions.entries()) {
+          if (s.userId === where.userId) sessions.delete(id);
+        }
+        return { count: 1 };
+      }),
       updateMany: vi.fn(async ({ where, data }: any) => {
         for (const [id, s] of sessions.entries()) {
           if (s.userId === where.userId) {
@@ -132,7 +149,8 @@ describe('POST /api/auth/refresh rejects a replayed rotated token', () => {
     expect(res2.status).toBe(401);
     expect(await res2.json()).toEqual({ error: 'Session revoked. Please log in again.' });
 
-    // The newly issued rotated token still works exactly once.
+    // Replay revokes the whole token family: the rotated token (which a
+    // thief may hold) is also rejected, forcing a fresh login.
     fakeDb._seedSession({
       id: 'sess-rot-1b',
       userId: 'user-rot-1',
@@ -141,6 +159,6 @@ describe('POST /api/auth/refresh rejects a replayed rotated token', () => {
       ip: '127.0.0.1',
     });
     const res3 = await postRefresh(rotatedToken!);
-    expect(res3.status).toBe(200);
+    expect(res3.status).toBe(401);
   });
 });

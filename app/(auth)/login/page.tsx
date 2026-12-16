@@ -68,8 +68,10 @@ function LoginForm() {
         return;
       }
 
-      if (data.emailVerified === false && data.verificationEmailSent === false) {
-        setError('Login successful, but we could not send the verification email automatically. Please use "Resend verification email" on your dashboard or contact support.');
+      if (data.requiresEmailVerification || data.emailVerified === false) {
+        setError(data.verificationEmailSent === false
+          ? 'Please verify your email before logging in. We could not send the verification email automatically — contact support.'
+          : 'Please verify your email before logging in. A verification link has been sent to your inbox.');
         return;
       }
 

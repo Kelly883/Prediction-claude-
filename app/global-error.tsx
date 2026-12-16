@@ -3,11 +3,27 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
+// Non-security display identifiers still must not use a predictable PRNG in
+// case they are ever correlated for support/debugging. Prefer the server
+// digest, then the Web Crypto API available in every supported runtime.
+function generateErrorReference(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID().slice(0, 8).toUpperCase();
+  }
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    cryptoApi.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  return 'UNKNOWN';
+}
+
 // Catches errors thrown in the root layout (which app/error.tsx cannot catch).
 // Must render its own <html>/<body> because it replaces the root layout.
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const [retrying, setRetrying] = useState(false);
-  const reference = error.digest || Math.random().toString(36).slice(2, 10).toUpperCase();
+  const reference = error.digest || generateErrorReference();
 
   useEffect(() => {
     console.error(`[global-error] reference=${reference}`, error);

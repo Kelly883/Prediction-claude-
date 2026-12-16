@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit, defaultLimiter, getClientIp } from '@/lib/ratelimit';
 import { prisma } from '@/lib/prisma';
 import { verifyRefreshToken, issueAccessToken, issueRefreshToken, cookieOptions } from '@/lib/auth';
 import { consumeRefreshJti } from '@/lib/refresh-jti';
@@ -18,6 +19,10 @@ const SESSION_IDLE_TIMEOUT_MS = Number(process.env.SESSION_IDLE_TIMEOUT_MS ?? 86
  */
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimit(defaultLimiter, [ip]))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
     const token = req.cookies.get('refresh_token')?.value;
     if (!token) throw new ApiError(401, 'No refresh token');
 
@@ -29,7 +34,12 @@ export async function POST(req: NextRequest) {
 
     // Token version check: If token version in token does not match user's current version
     // (e.g. after a password reset), reject and log security event.
-    if (payload.tv !== undefined && payload.tv !== user.tokenVersion) {
+    // Tokens without tv/jti predate rotation/revocation claims and cannot
+    // be checked for replay — reject them rather than accepting forever.
+    if (payload.tv === undefined || !payload.jti) {
+      throw new ApiError(401, 'Session revoked. Please log in again.');
+    }
+    if (payload.tv !== user.tokenVersion) {
       await writeAudit({
         actorId: user.id,
         action: 'auth.refresh_token_reuse',
@@ -62,19 +72,25 @@ export async function POST(req: NextRequest) {
     // already consumed (replay of a rotated token — possible token theft),
     // reject the request. Claim-on-consume via SET NX makes concurrent replays
     // race-safe across serverless instances.
-    if (payload.jti) {
-      const claimed = await consumeRefreshJti(payload.jti);
-      if (!claimed) {
-        await writeAudit({
-          actorId: user.id,
-          action: 'auth.refresh_token_replay',
-          metadata: { reason: 'jti_already_consumed' },
-        });
-        throw new ApiError(401, 'Session revoked. Please log in again.');
-      }
+    const claimed = await consumeRefreshJti(payload.jti);
+    if (!claimed) {
+      // Replay of an already-rotated token means possible theft: revoke the
+      // whole token family (increment tokenVersion + drop sessions), not
+      // just this request, so the thief's rotated token dies too.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { tokenVersion: { increment: 1 } },
+      });
+      await prisma.userSession.deleteMany({ where: { userId: user.id } });
+      await writeAudit({
+        actorId: user.id,
+        action: 'auth.refresh_token_replay',
+        metadata: { reason: 'jti_already_consumed', familyRevoked: true },
+      });
+      throw new ApiError(401, 'Session revoked. Please log in again.');
     }
 
-    const accessToken = await issueAccessToken({ sub: user.id, role: user.role });
+    const accessToken = await issueAccessToken({ sub: user.id, role: user.role, tv: user.tokenVersion });
     const newRefreshToken = await issueRefreshToken(user.id, user.tokenVersion);
 
     const res = NextResponse.json({ ok: true });

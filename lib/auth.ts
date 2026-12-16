@@ -12,8 +12,10 @@ function getAccessSecret(): Uint8Array {
 }
 
 function getRefreshSecret(): Uint8Array {
-  const env = getEnv();
-  const secret = env.JWT_REFRESH_SECRET || env.JWT_ACCESS_SECRET;
+  const secret = getEnv().JWT_REFRESH_SECRET;
+  if (secret && secret === getEnv().JWT_ACCESS_SECRET) {
+    throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different values.');
+  }
   if (!secret || secret.length < 32) {
     throw new Error('Missing or undersized JWT secret: JWT_REFRESH_SECRET. Set a value >= 32 characters.');
   }
@@ -23,6 +25,8 @@ function getRefreshSecret(): Uint8Array {
 export interface AccessTokenPayload {
   sub: string;
   role: 'admin' | 'user' | 'superadmin';
+  /** tokenVersion at issuance; requireUser rejects stale versions. */
+  tv?: number;
 }
 
 export interface RefreshTokenPayload {
@@ -40,7 +44,10 @@ export interface RefreshTokenPayload {
 // signature, expiry, and the `type` claim.
 
 export async function issueAccessToken(payload: AccessTokenPayload): Promise<string> {
-  return new SignJWT({ ...payload })
+  // Explicit `type` claim: verifyAccessToken requires it, so a 2FA
+  // challenge token (also signed with the access secret) or a refresh
+  // token can never be substituted for an access token.
+  return new SignJWT({ ...payload, type: 'access' })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(getEnv().JWT_ACCESS_TTL)
@@ -60,21 +67,35 @@ function generateJti(): string {
   // Edge-safe: uses Web Crypto instead of Node's `crypto` module, which is
   // unavailable in the Edge Runtime where middleware.ts imports this file.
   const buf = new Uint8Array(16);
-  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
-    globalThis.crypto.getRandomValues(buf);
-  } else {
-    for (let i = 0; i < 16; i++) buf[i] = Math.floor(Math.random() * 256);
+  if (!globalThis.crypto?.getRandomValues) {
+    // Never fall back to Math.random() for a token identifier — a predictable
+    // JTI would weaken refresh-reuse detection. All supported runtimes (Node,
+    // Edge middleware) provide Web Crypto, so failing closed is safe.
+    throw new Error('Secure random source unavailable for refresh token JTI');
   }
+  globalThis.crypto.getRandomValues(buf);
   buf[6] = (buf[6] & 0x0f) | 0x40; // version 4
   buf[8] = (buf[8] & 0x3f) | 0x80; // variant 10xx
   const hex = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+const VALID_ROLES = new Set(['admin', 'user', 'superadmin']);
+
 export async function verifyAccessToken(token: string): Promise<AccessTokenPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, getAccessSecret());
-    return { sub: payload.sub as string, role: payload.role as 'admin' | 'user' | 'superadmin' };
+    const { payload } = await jwtVerify(token, getAccessSecret(), { algorithms: ['HS256'] });
+    // Reject anything that is not an access token. In particular the 2FA
+    // challenge token shares the access secret; without this check it was
+    // accepted as a full session token, bypassing 2FA entirely.
+    if (payload.type !== 'access') return null;
+    if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    if (typeof payload.role !== 'string' || !VALID_ROLES.has(payload.role)) return null;
+    return {
+      sub: payload.sub,
+      role: payload.role as 'admin' | 'user' | 'superadmin',
+      tv: typeof payload.tv === 'number' ? payload.tv : undefined,
+    };
   } catch {
     return null;
   }
@@ -82,7 +103,7 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
 
 export async function verifyRefreshToken(token: string): Promise<RefreshTokenPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, getRefreshSecret());
+    const { payload } = await jwtVerify(token, getRefreshSecret(), { algorithms: ['HS256'] });
     if (payload.type !== 'refresh') return null;
 
     const jti = typeof payload.jti === 'string' ? payload.jti : undefined;
@@ -107,7 +128,7 @@ export async function issueTwoFactorChallengeToken(userId: string): Promise<stri
 
 export async function verifyTwoFactorChallengeToken(token: string): Promise<{ sub: string } | null> {
   try {
-    const { payload } = await jwtVerify(token, getAccessSecret());
+    const { payload } = await jwtVerify(token, getAccessSecret(), { algorithms: ['HS256'] });
     if (payload.type !== 'two_factor_challenge') return null;
     return { sub: payload.sub as string };
   } catch {

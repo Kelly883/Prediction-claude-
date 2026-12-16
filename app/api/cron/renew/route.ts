@@ -10,7 +10,7 @@ import {
   flutterwaveVerifyTransaction,
 } from '@/lib/providers/flutterwave';
 import { sendRenewalReminderEmail, getAppUrl } from '@/lib/email';
-import { timingSafeStringEqual } from '@/lib/timing-safe';
+import { errorResponse, requireCronSecret } from '@/lib/rbac';
 import { decryptPaymentToken } from '@/lib/encryption';
 import { getRequestId } from '@/lib/request-id';
 import { isValidSubscriptionTransition } from '@/lib/subscription-state';
@@ -55,10 +55,10 @@ const RENEWAL_LOCK_TIMEOUT_SECONDS = envPositiveSeconds('RENEWAL_LOCK_TIMEOUT_SE
  * The stable reference is reused across retries so the provider sees one identity.
  */
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get('authorization');
-  const expected = `Bearer ${process.env.CRON_SECRET}`;
-  if (!process.env.CRON_SECRET || !authHeader || !timingSafeStringEqual(authHeader, expected)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    await requireCronSecret(req);
+  } catch (err) {
+    return errorResponse(err);
   }
 
   const now = new Date();

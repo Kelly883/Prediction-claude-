@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Image from 'next/image';
 import { apiJson, apiFetch } from '@/lib/api-client';
 
 type SetupResult = { secret: string; otpauthUri: string };
@@ -17,6 +16,7 @@ export default function AdminSecurityPage() {
   const [verifyStatus, setVerifyStatus] = useState<'idle' | 'verifying' | 'enabled' | 'error'>('idle');
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
+  const [setupPassword, setSetupPassword] = useState('');
   const [disablePassword, setDisablePassword] = useState('');
   const [disableCode, setDisableCode] = useState('');
   const [disableStatus, setDisableStatus] = useState<'idle' | 'disabling' | 'disabled' | 'error'>('idle');
@@ -60,7 +60,7 @@ export default function AdminSecurityPage() {
     setVerifyStatus('idle');
     setVerifyError(null);
     try {
-      const data = await apiJson<SetupResult>('/api/auth/2fa/setup', { method: 'POST' });
+      const data = await apiJson<SetupResult>('/api/auth/2fa/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: setupPassword }) });
       setSetupSecret(data.secret);
       setSetupOtpUri(data.otpauthUri ?? null);
     } catch (err) {
@@ -116,7 +116,7 @@ export default function AdminSecurityPage() {
     setRecoveryStatus('generating');
     setRecoveryError(null);
     try {
-      const data = await apiJson<{ codes: string[] }>('/api/auth/2fa/recovery-codes', { method: 'POST' });
+      const data = await apiJson<{ codes: string[] }>('/api/auth/2fa/recovery-codes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: disablePassword }) });
       setRecoveryCodes(data.codes);
       setRecoveryStatus('generated');
       loadStatus();
@@ -130,7 +130,6 @@ export default function AdminSecurityPage() {
     return <div className="admin-loading">Loading security settings…</div>;
   }
 
-  const qrSrc = setupOtpUri ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(setupOtpUri)}` : null;
 
   return (
     <div className="space-y-6">
@@ -153,7 +152,11 @@ export default function AdminSecurityPage() {
             <p style={{ color: 'var(--chalk-muted)', marginBottom: 16 }}>
               Add an authenticator app (Google Authenticator, 1Password, Authy) as a second step at login.
             </p>
-            <button onClick={startSetup} className="btn btn-primary">Set up 2FA</button>
+            <div className="field">
+              <label htmlFor="setupPassword">Current password</label>
+              <input id="setupPassword" type="password" required value={setupPassword} onChange={(e) => setSetupPassword(e.target.value)} placeholder="••••••••" />
+            </div>
+            <button onClick={startSetup} className="btn btn-primary" disabled={!setupPassword}>Set up 2FA</button>
           </>
         )}
 
@@ -165,15 +168,11 @@ export default function AdminSecurityPage() {
             <div className="mono" style={{ background: 'var(--pitch)', padding: 12, borderRadius: 4, marginBottom: 20, wordBreak: 'break-all', fontSize: 14 }}>
               {setupSecret}
             </div>
-            {qrSrc && (
-              <Image
-                src={qrSrc}
-                alt="2FA QR code"
-                width={200}
-                height={200}
-                unoptimized
-                style={{ marginBottom: 20, borderRadius: 8, border: '1px solid rgba(243,245,236,0.1)' }}
-              />
+            {setupOtpUri && (
+              <p style={{ fontSize: 13, marginBottom: 20 }}>
+                <a href={setupOtpUri}>Open in your authenticator app</a>
+                {' '}(the secret is never sent to a third-party QR service)
+              </p>
             )}
             <div className="field">
               <label htmlFor="code">6-digit code</label>

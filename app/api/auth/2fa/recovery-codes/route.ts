@@ -4,6 +4,7 @@ import { requireUser, errorResponse, ApiError } from '@/lib/rbac';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
 import { checkRateLimit, authLimiter, getClientIp } from '@/lib/ratelimit';
 import { writeAudit } from '@/lib/audit';
+import { verifyPassword } from '@/lib/password';
 import crypto from 'crypto';
 
 export const runtime = 'nodejs';
@@ -25,15 +26,29 @@ export async function POST(req: NextRequest) {
       throw new ApiError(400, '2FA is not enabled');
     }
 
+    // Re-authentication: recovery codes are persistent login credentials;
+    // a stolen session alone must not mint them.
+    const body = await req.json().catch(() => ({}));
+    const { password } = body as { password?: string };
+    if (!password || !(await verifyPassword(password, record.passwordHash))) {
+      throw new ApiError(401, 'Current password is required to generate recovery codes');
+    }
+
     const codes: string[] = [];
     const codeHashes: string[] = [];
     for (let i = 0; i < 10; i++) {
-      const rawCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-      const codeHash = crypto.createHash('sha256').update(rawCode).digest('hex');
+      // 64-bit codes (was 32-bit), displayed grouped; hash of normalized form.
+      const hex = crypto.randomBytes(8).toString('hex').toUpperCase();
+      const rawCode = hex.replace(/(.{4})(?=.)/g, '$1-');
+      const codeHash = crypto.createHash('sha256').update(hex).digest('hex');
       codes.push(rawCode);
       codeHashes.push(codeHash);
     }
 
+    // Regeneration invalidates all previously issued unused codes.
+    await prisma.twoFactorRecoveryCode.deleteMany({
+      where: { userId: user.sub, usedAt: null },
+    });
     await prisma.twoFactorRecoveryCode.createMany({
       data: codeHashes.map((codeHash) => ({
         userId: user.sub,

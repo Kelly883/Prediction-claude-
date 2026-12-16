@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
-import { timingSafeStringEqual } from '@/lib/timing-safe';
+import { errorResponse, requireCronSecret } from '@/lib/rbac';
 import { getRequestId } from '@/lib/request-id';
 
 export const runtime = 'nodejs';
@@ -12,11 +11,10 @@ const EMAIL_VERIFICATION_TOKEN_RETENTION_HOURS = 24;
 const USER_SESSION_RETENTION_DAYS = 90;
 
 export async function GET(req: NextRequest) {
-  const requestId = getRequestId(req);
-  const authHeader = req.headers.get('authorization');
-  const expected = `Bearer ${process.env.CRON_SECRET}`;
-  if (!process.env.CRON_SECRET || !authHeader || !timingSafeStringEqual(authHeader, expected)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    await requireCronSecret(req);
+  } catch (err) {
+    return withRequestId(req, errorResponse(err));
   }
 
   const now = new Date();

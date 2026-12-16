@@ -22,7 +22,7 @@ const hoisted = vi.hoisted(() => ({
   fetchApiFootballStatus: vi.fn(),
   requireAnalysisAdmin: vi.fn(),
   runDailyAnalysis: vi.fn(),
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
   analysisRunFindFirst: vi.fn(),
 }));
 

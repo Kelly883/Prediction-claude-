@@ -12,6 +12,7 @@ const mockPrisma = vi.hoisted(() => ({
 
 const mockPassword = vi.hoisted(() => ({
   verifyPassword: vi.fn(),
+  verifyPasswordDummy: vi.fn().mockResolvedValue(false),
   hashPassword: vi.fn().mockResolvedValue('$2b$12$newhash'),
 }));
 
@@ -29,11 +30,18 @@ const mockSessions = vi.hoisted(() => ({
 }));
 
 const mockAudit = vi.hoisted(() => ({
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
 }));
 
 const mockRatelimit = vi.hoisted(() => ({
   checkRateLimit: vi.fn().mockResolvedValue(true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: vi.fn().mockReturnValue('127.0.0.1'),
   normalizeIdentifier: vi.fn((_type: string, value: string) => value.toLowerCase()),
@@ -68,8 +76,11 @@ describe('account lockout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPassword.verifyPassword.mockResolvedValue(false);
+    let attempts = 0;
     mockPrisma.user.update.mockImplementation(({ data }: any) => {
-      const updated = { ...mockPrisma.user.findUnique.mock.results[0]?.value, ...data };
+      if (data.failedLoginAttempts?.increment) attempts += data.failedLoginAttempts.increment;
+      else if (typeof data.failedLoginAttempts === 'number') attempts = data.failedLoginAttempts;
+      const updated = { ...mockPrisma.user.findUnique.mock.results[0]?.value, ...data, failedLoginAttempts: attempts };
       mockPrisma.user.findUnique.mockResolvedValue(updated);
       return Promise.resolve(updated);
     });
@@ -88,9 +99,9 @@ describe('account lockout', () => {
       expect(res.status).toBe(401);
     }
 
-    const lastCall = mockPrisma.user.update.mock.calls[mockPrisma.user.update.mock.calls.length - 1][0];
-    expect(lastCall.data.failedLoginAttempts).toBe(5);
-    expect(lastCall.data.lockedUntil).toBeInstanceOf(Date);
+    const calls = mockPrisma.user.update.mock.calls.map((c: any) => c[0]);
+    expect(calls.filter((c: any) => c.data.failedLoginAttempts?.increment === 1)).toHaveLength(5);
+    expect(calls[calls.length - 1].data.lockedUntil).toBeInstanceOf(Date);
   });
 
   it('returns 403 for locked account even with correct password', async () => {

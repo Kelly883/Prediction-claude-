@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, errorResponse } from '@/lib/rbac';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
 import { initializePayment } from '@/lib/payments';
+import { writeAudit } from '@/lib/audit';
 import { checkRateLimit, paymentLimiter, getClientIp, normalizeIdentifier } from '@/lib/ratelimit';
 import { InitializePaymentSchema } from '@/lib/schemas';
 import { getRequestId } from '@/lib/request-id';
@@ -27,6 +28,7 @@ export async function POST(req: NextRequest) {
 
     const { planId, provider } = InitializePaymentSchema.parse(await req.json());
     const result = await initializePayment(user.sub, planId, provider ?? 'paystack');
+    await writeAudit({ actorId: user.sub, action: 'payment.initialize', metadata: { planId, provider: provider ?? 'paystack' } });
     const res = NextResponse.json(result);
     res.headers.set('x-request-id', requestId);
     return res;

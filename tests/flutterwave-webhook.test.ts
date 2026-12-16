@@ -294,8 +294,7 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
-  it('does not terminally fail the transaction when verification is inconclusive', async () => {
-    // Provider 5xx / timeout / malformed body: verified=false, conclusive=false.
+  it('does not permanently fail a transaction when provider verification is inconclusive', async () => {
     mockFlutterwaveVerify.mockResolvedValue({
       verified: false,
       conclusive: false,
@@ -303,7 +302,7 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
       amount: 0,
       currency: '',
       status: 'failed',
-      raw: {},
+      raw: { error: 'upstream 503' },
     });
 
     const { POST } = await import('@/app/api/payments/webhook/flutterwave/route');
@@ -318,12 +317,11 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
 
     const res = await POST(req);
     expect(res.status).toBe(503);
-    // Still pending: a later webhook retry or manual verification can recover it.
     expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });
 
-  it('does not terminally fail the transaction while verification is pending', async () => {
+  it('leaves the transaction pending (202) when the provider record is not yet settled', async () => {
     mockFlutterwaveVerify.mockResolvedValue({
       verified: true,
       conclusive: true,
@@ -346,7 +344,7 @@ describe('Flutterwave Webhook Hardening & Verification', () => {
     });
 
     const res = await POST(req);
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(202);
     expect(fakeDb._transactionStatus('tx-flw-1')).toBe('pending');
     expect(fakeDb._subscriptionCount()).toBe(0);
   });

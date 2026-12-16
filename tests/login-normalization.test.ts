@@ -22,7 +22,7 @@ const mockAuth = vi.hoisted(() => ({
 }));
 
 const mockAudit = vi.hoisted(() => ({
-  writeAudit: vi.fn(),
+  writeAudit: vi.fn(), writeAuditStrict: vi.fn(async () => {}),
 }));
 
 const mockEmails = vi.hoisted(() => ({
@@ -32,6 +32,13 @@ const mockEmails = vi.hoisted(() => ({
 
 const mockRatelimit = vi.hoisted(() => ({
   checkRateLimit: vi.fn().mockResolvedValue(true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: vi.fn().mockReturnValue('127.0.0.1'),
   normalizeIdentifier: vi.fn((_type: string, value: string) => value.toLowerCase()),

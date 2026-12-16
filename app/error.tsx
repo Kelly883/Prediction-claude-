@@ -3,13 +3,26 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
+function generateErrorReference(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID().slice(0, 8).toUpperCase();
+  }
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    cryptoApi.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  return 'UNKNOWN';
+}
+
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const [retrying, setRetrying] = useState(false);
 
   // Use the stable server digest when available so the reference shown to the
-  // user matches the server log entry. Fall back to a random ref only if the
-  // runtime did not provide a digest (e.g. client-only errors).
-  const reference = error.digest || Math.random().toString(36).slice(2, 10).toUpperCase();
+  // user matches the server log entry. Fall back to a crypto-random ref only
+  // if the runtime did not provide a digest (e.g. client-only errors).
+  const reference = error.digest || generateErrorReference();
 
   useEffect(() => {
     // Log the full error (message + stack) together with the reference so the

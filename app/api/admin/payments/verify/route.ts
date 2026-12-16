@@ -8,6 +8,7 @@ import { getRequestId } from '@/lib/request-id';
 import { writeAudit } from '@/lib/audit';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireSameOrigin, requireCsrf } from '@/lib/csrf';
+import { checkRateLimit, paymentLimiter, getClientIp } from '@/lib/ratelimit';
 
 export const runtime = 'nodejs';
 
@@ -22,6 +23,9 @@ export async function POST(req: NextRequest) {
     requireCsrf(req);
     // Financial mutation: enforces admin permission AND two-factor auth.
     const admin = await requirePermissionWith2FA(req, PERMISSIONS.pages.transactions);
+    if (!(await checkRateLimit(paymentLimiter, [getClientIp(req), `admin:${admin.sub}`]))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
     const body = await req.json();
     const { reference, provider } = body;
     // Recovery override for paid-but-stuck transactions (verification
@@ -54,6 +58,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // The provider must match the one the transaction was created with; otherwise
+    // a caller could probe a reference against the wrong provider's API.
     if (tx.provider && provider !== tx.provider) {
       throw new ApiError(400, 'Provider does not match this transaction');
     }

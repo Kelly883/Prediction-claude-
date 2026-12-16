@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
     await requirePermission(req, PERMISSIONS.pages.freeAccess);
     const grants = await prisma.complimentaryAccess.findMany({
       orderBy: { createdAt: 'desc' },
+      take: 200,
       include: { user: { select: { email: true } }, post: { select: { title: true } } },
     });
     return NextResponse.json(grants);

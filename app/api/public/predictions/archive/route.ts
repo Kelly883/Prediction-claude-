@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { checkRateLimit, publicLimiter } from '@/lib/ratelimit';
+import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
 import { errorResponse } from '@/lib/rbac';
 import { parsePagination } from '@/lib/pagination';
 
@@ -8,7 +8,9 @@ export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
   try {
-    await checkRateLimit(publicLimiter, 'public:predictions:archive');
+    if (!(await checkRateLimit(publicLimiter, getClientIp(req)))) {
+      return NextResponse.json({ error: 'Too many requests, try again shortly' }, { status: 429 });
+    }
 
     const { page, pageSize, offset } = parsePagination(req);
     const plan = req.nextUrl.searchParams.get('plan') || undefined;

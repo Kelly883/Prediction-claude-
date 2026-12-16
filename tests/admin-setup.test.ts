@@ -67,6 +67,12 @@ vi.mock('@/lib/ratelimit', async () => {
   return {
     ...actual,
     checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  paymentLimiter: {},
     authLimiter: {},
     adminLimiter: {},
     getClientIp: () => '127.0.0.1',
@@ -162,7 +168,7 @@ describe('One-Time Admin Setup API & Bootstrap Security', () => {
   });
 
   it('enforces ADMIN_BOOTSTRAP_SECRET when configured', async () => {
-    process.env.ADMIN_BOOTSTRAP_SECRET = 'strong-bootstrap-secret-999';
+    process.env.ADMIN_BOOTSTRAP_SECRET = 'strong-bootstrap-secret-999-at-least-32';
 
     const { POST } = await import('@/app/api/auth/admin-setup/route');
 
@@ -186,7 +192,7 @@ describe('One-Time Admin Setup API & Bootstrap Security', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-admin-bootstrap-secret': 'strong-bootstrap-secret-999',
+        'x-admin-bootstrap-secret': 'strong-bootstrap-secret-999-at-least-32',
       },
       body: JSON.stringify({
         name: 'Secret Admin',

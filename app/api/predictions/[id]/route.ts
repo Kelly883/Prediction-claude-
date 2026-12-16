@@ -12,7 +12,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const post = await prisma.predictionPost.findUnique({
       where: { id },
-      include: { items: true, media: true },
+      include: { items: true, media: { select: { id: true } } },
     });
     if (!post) throw new ApiError(404, 'Not found');
 
@@ -22,7 +22,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Full payload — booking code, items, and media asset IDs (the client
     // fetches signed URLs for those separately via /api/media/:id/signed-url,
     // which re-checks entitlement independently).
-    return NextResponse.json({ ...post, locked: false });
+    const { createdById: _createdById, planIds: _planIds, ...safePost } = post as any;
+    return NextResponse.json({ ...safePost, locked: false });
   } catch (err) {
     return errorResponse(err);
   }

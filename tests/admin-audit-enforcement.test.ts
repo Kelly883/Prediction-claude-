@@ -47,7 +47,7 @@ describe('admin route audit enforcement', () => {
       }
 
       expect(content, `${file} should import writeAudit`).toMatch(/import\s+.*writeAudit.*from\s+['"]@\/lib\/audit['"]/);
-      expect(content, `${file} should call writeAudit in mutation handlers`).toMatch(/writeAudit\s*\(/);
+      expect(content, `${file} should call writeAudit in mutation handlers`).toMatch(/writeAudit(Strict)?\s*\(/);
     });
   }
 });

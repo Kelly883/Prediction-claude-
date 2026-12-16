@@ -37,6 +37,13 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/ratelimit', () => ({
   checkRateLimit: vi.fn(async () => true),
+  csvUploadLimiter: {},
+  bootstrapVerifyLimiter: {},
+  bootstrapLimiter: {},
+  defaultLimiter: {},
+  publicLimiter: {},
+  adminLimiter: {},
+  paymentLimiter: {},
   authLimiter: {},
   getClientIp: () => '127.0.0.1',
 }));

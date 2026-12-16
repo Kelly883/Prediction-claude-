@@ -54,6 +54,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (body.action === 'unlock') {
       const user = await prisma.user.findUnique({ where: { id } });
       if (!user) throw new ApiError(404, 'User not found');
+      // Same target-role guard as DELETE: ordinary admins must not unlock
+      // or restore privileged accounts.
+      if (user.role !== 'user' && admin.role !== 'superadmin') {
+        throw new ApiError(403, 'Only a superadmin can modify privileged accounts');
+      }
 
       await prisma.user.update({
         where: { id },
@@ -73,6 +78,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (body.action === 'restore') {
       const user = await prisma.user.findUnique({ where: { id } });
       if (!user) throw new ApiError(404, 'User not found');
+      // Same target-role guard as DELETE: ordinary admins must not unlock
+      // or restore privileged accounts.
+      if (user.role !== 'user' && admin.role !== 'superadmin') {
+        throw new ApiError(403, 'Only a superadmin can modify privileged accounts');
+      }
 
       await prisma.user.update({
         where: { id },
