@@ -19,15 +19,25 @@ type Tx = {
 export default function AdminTransactionsPage() {
   const [txs, setTxs] = useState<Tx[]>([]);
   const [filter, setFilter] = useState('');
+  const [query, setQuery] = useState('');
+  const [provider, setProvider] = useState('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    apiJson<Tx[]>(`/api/admin/transactions${filter ? `?status=${filter}` : ''}`)
-      .then(setTxs)
-      .finally(() => setLoading(false));
-  }, [filter]);
+    const params = new URLSearchParams({ page: String(page), pageSize: '25' });
+    if (filter) params.set('status', filter);
+    if (provider) params.set('provider', provider);
+    if (query.trim()) params.set('q', query.trim());
+    const t = setTimeout(() => {
+      apiJson<Tx[]>(`/api/admin/transactions?${params.toString()}`)
+        .then(setTxs)
+        .finally(() => setLoading(false));
+    }, query ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [filter, provider, query, page]);
 
   async function handleVerify(tx: Tx) {
     if (!tx.providerReference || !tx.provider) return;
@@ -95,12 +105,16 @@ export default function AdminTransactionsPage() {
         {[
           { key: '', label: 'All Transactions' },
           { key: 'success', label: 'Successful' },
-          { key: 'pending', label: 'Pending / Processing' },
+          { key: 'pending', label: 'Pending' },
+          { key: 'processing', label: 'Processing' },
           { key: 'failed', label: 'Failed' },
+          { key: 'refunded', label: 'Refunded' },
+          { key: 'reversed', label: 'Reversed' },
+          { key: 'disputed', label: 'Disputed' },
         ].map((item) => (
           <button
             key={item.key}
-            onClick={() => setFilter(item.key)}
+            onClick={() => { setFilter(item.key); setPage(1); }}
             className={`text-xs sm:text-sm py-2 px-3.5 rounded-lg font-medium transition-all min-h-[38px] ${
               filter === item.key
                 ? 'bg-[var(--floodlight)] text-[var(--pitch)] font-semibold shadow-sm'
@@ -110,6 +124,27 @@ export default function AdminTransactionsPage() {
             {item.label}
           </button>
         ))}
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap">
+        <input
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setPage(1); }}
+          placeholder="Search by email or reference…"
+          className="text-sm py-2 px-3 rounded-lg bg-[var(--turf)] border border-[rgba(243,245,236,0.1)] text-white"
+        />
+        <select
+          value={provider}
+          onChange={(e) => { setProvider(e.target.value); setPage(1); }}
+          className="text-sm py-2 px-3 rounded-lg bg-[var(--turf)] border border-[rgba(243,245,236,0.1)] text-white"
+        >
+          <option value="">All providers</option>
+          <option value="paystack">Paystack</option>
+          <option value="flutterwave">Flutterwave</option>
+        </select>
+        <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} className="text-sm py-2 px-3 rounded-lg bg-[var(--turf)] text-[var(--chalk-muted)] disabled:opacity-40">← Prev</button>
+        <span className="text-sm text-[var(--chalk-muted)]">Page {page}</span>
+        <button onClick={() => setPage((p) => p + 1)} disabled={txs.length < 25} className="text-sm py-2 px-3 rounded-lg bg-[var(--turf)] text-[var(--chalk-muted)] disabled:opacity-40">Next →</button>
       </div>
 
       {/* Main Content Card */}

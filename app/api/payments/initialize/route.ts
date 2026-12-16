@@ -26,8 +26,8 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    const { planId, provider } = InitializePaymentSchema.parse(await req.json());
-    const result = await initializePayment(user.sub, planId, provider ?? 'paystack');
+    const { planId, provider, idempotencyKey, autoRenewConsent } = InitializePaymentSchema.parse(await req.json());
+    const result = await initializePayment(user.sub, planId, provider ?? 'paystack', { idempotencyKey, autoRenewConsent });
     await writeAudit({ actorId: user.sub, action: 'payment.initialize', metadata: { planId, provider: provider ?? 'paystack' } });
     const res = NextResponse.json(result);
     res.headers.set('x-request-id', requestId);

@@ -26,11 +26,11 @@ describe('getFxRate resilience', () => {
         set: vi.fn().mockResolvedValue(undefined),
       },
     }));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ result: 1650 }) }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ result: 1 / 1650 }) }));
 
     const { getFxRate } = await import('@/lib/fx');
     const rate = await getFxRate('NGN', 'USD');
-    expect(rate).toBe(1650);
+    expect(rate).toBe(1 / 1650);
 
     vi.unstubAllGlobals();
     vi.doUnmock('@/lib/redis');
@@ -44,11 +44,11 @@ describe('getFxRate resilience', () => {
         set: vi.fn().mockRejectedValue(new Error('cache write failed')),
       },
     }));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ result: 1650 }) }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ result: 1 / 1650 }) }));
 
     const { getFxRate } = await import('@/lib/fx');
     const rate = await getFxRate('NGN', 'USD');
-    expect(rate).toBe(1650);
+    expect(rate).toBe(1 / 1650);
 
     vi.unstubAllGlobals();
     vi.doUnmock('@/lib/redis');

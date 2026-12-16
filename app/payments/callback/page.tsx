@@ -49,11 +49,15 @@ function CallbackContent() {
         }
 
         const data = await res.json();
-        if (data.status === 'success' || data.status === 'failed') {
-          setStatus(data.status);
-          setMessage(data.status === 'success'
-            ? 'Payment confirmed. Your plan is now active.'
-            : 'Payment was not successful. Nothing was charged.');
+        if (data.status === 'success' || data.status === 'failed' || data.status === 'cancelled' || data.status === 'refunded' || data.status === 'reversed') {
+          setStatus(data.status === 'success' ? 'success' : 'failed');
+          setMessage(
+            data.status === 'success'
+              ? 'Payment confirmed. Your plan is now active.'
+              : data.status === 'refunded' || data.status === 'reversed'
+                ? 'This payment was refunded or reversed. If you believe this is an error, please contact support.'
+                : 'Payment was not completed. If your bank shows a debit, it is usually reversed automatically; contact support with your reference if it is not.',
+          );
           return;
         }
 

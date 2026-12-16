@@ -28,6 +28,7 @@ export async function getFxRate(from: string, to: string): Promise<number> {
   try {
     const cached = await redis.get<number>(cacheKey);
     if (cached && typeof cached === 'number' && !isNaN(cached) && cached > 0) {
+      assertPlausibleRate(from, to, cached);
       return cached;
     }
   } catch (err) {
@@ -35,6 +36,7 @@ export async function getFxRate(from: string, to: string): Promise<number> {
   }
 
   const rate = await fetchFromProvider(from, to);
+  assertPlausibleRate(from, to, rate);
 
   try {
     await redis.set(cacheKey, rate, { ex: CACHE_TTL_SECONDS });
@@ -43,6 +45,20 @@ export async function getFxRate(from: string, to: string): Promise<number> {
   }
 
   return rate;
+}
+
+/** Reject malformed/inverted rates that would misprice every checkout. */
+export function assertPlausibleRate(from: string, to: string, rate: number): void {
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error(`Implausible FX rate ${from}->${to}`);
+  const pair = `${from.toUpperCase()}->${to.toUpperCase()}`;
+  // NGN per USD has ranged roughly 300-3000 in the modern era; allow a wide
+  // band but reject inversions (1450 instead of 0.00069) and garbage.
+  if (pair === 'NGN->USD' && (rate < 1 / 10000 || rate > 1 / 100)) {
+    throw new Error(`Implausible FX rate ${pair}: outside sanity band`);
+  }
+  if (pair === 'USD->NGN' && (rate < 100 || rate > 10000)) {
+    throw new Error(`Implausible FX rate ${pair}: outside sanity band`);
+  }
 }
 
 async function fetchFromProvider(from: string, to: string): Promise<number> {
@@ -90,6 +106,7 @@ async function fetchFromProvider(from: string, to: string): Promise<number> {
   }
 
   // 3. Static fallback rates to guarantee payments never break even under total provider downtime
+  console.error('FX providers unavailable; using static fallback rate — investigate');
   if (fromUpper === 'NGN' && toUpper === 'USD') return 1 / 1450; // ~0.00069 USD per NGN
   if (fromUpper === 'USD' && toUpper === 'NGN') return 1450;
   if (fromUpper === toUpper) return 1;

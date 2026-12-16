@@ -118,6 +118,8 @@ export interface VerifiedPaystackTransaction {
   reusableAuthorization?: string | null;
   /** Provider transaction ID, normalized to a string (Paystack sends a number). */
   providerTransactionId?: string | null;
+  /** Provider definitively has no transaction for this reference (404). */
+  notFound?: boolean;
   raw: unknown;
 }
 
@@ -156,6 +158,7 @@ export async function paystackVerifyTransaction(
       amount: 0,
       currency: '',
       status: data.data?.status ?? 'failed',
+      notFound: res.status === 404,
       raw: data,
     };
   }

@@ -118,6 +118,7 @@ export interface VerifiedFlutterwaveTransaction {
   reusableToken?: string | null;
   /** Provider transaction ID, normalized to a string (Flutterwave sends a number). */
   providerTransactionId?: string | null;
+  notFound?: boolean;
   raw: unknown;
 }
 
@@ -148,6 +149,7 @@ export async function flutterwaveVerifyTransaction(
       amount: 0,
       currency: '',
       status: 'failed',
+      notFound: res.status === 404,
       raw: data,
     };
   }

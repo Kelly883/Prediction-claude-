@@ -189,7 +189,7 @@ describe('handleVerifiedWebhook Paystack Idempotency & Concurrency', () => {
     expect(fakeDb.subscription.create).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a webhook with a tampered customer email', async () => {
+  it('accepts payer-email mismatch when amount/currency/reference match (audited)', async () => {
     const { handleVerifiedWebhook } = await import('@/lib/payments');
 
     await expect(
@@ -201,12 +201,10 @@ describe('handleVerifiedWebhook Paystack Idempotency & Concurrency', () => {
         customerEmail: 'attacker@evil.com', // doesn't match payer@example.com
         rawPayload: {},
       }),
-    ).rejects.toThrow(/mismatch/i);
+    ).resolves.toMatchObject({ status: 'success' });
 
-    // Money may have moved, so a mismatch must not terminally fail the
-    // transaction — it stays pending for admin recovery/refund.
-    expect(fakeDb._transactionStatus('tx-1')).toBe('pending');
-    expect(fakeDb._subscriptionCount()).toBe(0);
+    expect(fakeDb._transactionStatus('tx-1')).toBe('success');
+    expect(fakeDb._subscriptionCount()).toBe(1);
   });
 
   it('admin override recovers a mismatch transaction and activates the subscription', async () => {

@@ -5,6 +5,8 @@ import { errorResponse } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
 import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
 import { getRequestId } from '@/lib/request-id';
+import { recordWebhookEvent, markWebhookProcessed, markWebhookFailed } from '@/lib/webhook-inbox';
+import { handleProviderReversal } from '@/lib/payment-reversals';
 
 export const runtime = 'nodejs';
 
@@ -14,8 +16,16 @@ export const runtime = 'nodejs';
 // whitespace) and silently break signature verification.
 export async function POST(req: NextRequest) {
   const requestId = getRequestId(req);
+  let inboxId: string | null = null;
   try {
+    const declaredLength = Number(req.headers.get('content-length') ?? 0);
+    if (declaredLength > 256 * 1024) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
     const rawBody = await req.text();
+    if (rawBody.length > 256 * 1024) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
     const signature = req.headers.get('x-paystack-signature');
 
     if (!verifyPaystackSignature(rawBody, signature)) {
@@ -32,7 +42,30 @@ export async function POST(req: NextRequest) {
       metadata: { provider: 'paystack', event: body.event, reference: body.data?.reference, requestId },
     });
 
+    inboxId = await recordWebhookEvent({
+      provider: 'paystack',
+      eventType: String(body.event ?? 'unknown'),
+      reference: body.data?.reference ?? body.data?.transaction_reference ?? null,
+      providerTransactionId: body.data?.id ?? null,
+      payload: body,
+    });
+
+    // Refunds/disputes must revoke entitlement, never ack-and-ignore.
+    const reversalKind =
+      body.event === 'refund.processed' ? 'refunded'
+      : body.event === 'dispute.create' || body.event === 'charge.dispute.create' ? 'disputed'
+      : null;
+    if (reversalKind) {
+      const reference = body.data?.reference ?? body.data?.transaction_reference ?? body.data?.transaction?.reference;
+      if (reference) {
+        await handleProviderReversal({ providerReference: reference, kind: reversalKind as any, provider: 'paystack', rawPayload: body });
+      }
+      await markWebhookProcessed(inboxId);
+      return NextResponse.json({ received: true });
+    }
+
     if (body.event !== 'charge.success') {
+      await markWebhookProcessed(inboxId);
       const res = NextResponse.json({ received: true });
       res.headers.set('x-request-id', requestId);
       return res;
@@ -64,10 +97,17 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    await markWebhookProcessed(inboxId);
     const res = NextResponse.json(result);
     res.headers.set('x-request-id', requestId);
     return res;
   } catch (err) {
+    await markWebhookFailed(inboxId, err);
+    // Unknown reference: recorded in the inbox for investigation; ack so
+    // the provider does not retry for days and flood audit logs.
+    if ((err as Error).message === 'Unknown transaction reference') {
+      return NextResponse.json({ received: true, unknownReference: true });
+    }
     await writeAudit({
       action: 'payment.webhook_error',
       metadata: { provider: 'paystack', error: (err as Error).message, requestId },

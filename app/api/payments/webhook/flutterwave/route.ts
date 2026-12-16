@@ -4,11 +4,18 @@ import { extractReusableToken, flutterwaveVerifyTransaction } from '@/lib/provid
 import { errorResponse } from '@/lib/rbac';
 import { writeAudit } from '@/lib/audit';
 import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
+import { recordWebhookEvent, markWebhookProcessed, markWebhookFailed } from '@/lib/webhook-inbox';
+import { handleProviderReversal } from '@/lib/payment-reversals';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
+  let inboxId: string | null = null;
   try {
+    const declaredLength = Number(req.headers.get('content-length') ?? 0);
+    if (declaredLength > 256 * 1024) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
     const hash = req.headers.get('verif-hash');
     if (!verifyFlutterwaveSignature(hash)) {
       if (await checkRateLimit(publicLimiter, [getClientIp(req), 'webhook-rejected'])) await writeAudit({
@@ -19,6 +26,9 @@ export async function POST(req: NextRequest) {
     }
 
     const rawBody = await req.text();
+    if (rawBody.length > 256 * 1024) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
     const body = JSON.parse(rawBody);
 
     await writeAudit({
@@ -26,7 +36,27 @@ export async function POST(req: NextRequest) {
       metadata: { provider: 'flutterwave', event: body.event, txRef: body.data?.tx_ref, txId: body.data?.id },
     });
 
+    inboxId = await recordWebhookEvent({
+      provider: 'flutterwave',
+      eventType: String(body.event ?? 'unknown'),
+      reference: body.data?.tx_ref ?? null,
+      providerTransactionId: body.data?.id ?? null,
+      payload: body,
+    });
+
+    const reversalKind =
+      body.event === 'charge.refunded' || body.data?.status === 'refunded' ? 'refunded'
+      : body.data?.status === 'reversed' ? 'reversed'
+      : body.event === 'charge.disputed' ? 'disputed'
+      : null;
+    if (reversalKind && body.data?.tx_ref) {
+      await handleProviderReversal({ providerReference: body.data.tx_ref, kind: reversalKind as any, provider: 'flutterwave', rawPayload: body });
+      await markWebhookProcessed(inboxId);
+      return NextResponse.json({ received: true });
+    }
+
     if (body.event !== 'charge.completed') {
+      await markWebhookProcessed(inboxId);
       return NextResponse.json({ received: true });
     }
 
@@ -57,7 +87,7 @@ export async function POST(req: NextRequest) {
       // Flutterwave retries; 202 for a conclusive-but-unsettled record);
       // manual verification can also recover it in the meantime.
       const conclusive = verification.conclusive !== false;
-      const terminalFailureStatuses = ['failed', 'cancelled', 'abandoned', 'reversed'];
+      const terminalFailureStatuses = ['failed', 'cancelled', 'abandoned'];
       const isTerminalFailure = conclusive && terminalFailureStatuses.includes(verification.status);
 
       await writeAudit({
@@ -134,8 +164,13 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    await markWebhookProcessed(inboxId);
     return NextResponse.json(result);
   } catch (err) {
+    await markWebhookFailed(inboxId, err);
+    if ((err as Error).message === 'Unknown transaction reference') {
+      return NextResponse.json({ received: true, unknownReference: true });
+    }
     await writeAudit({
       action: 'payment.webhook_error',
       metadata: { provider: 'flutterwave', error: (err as Error).message },

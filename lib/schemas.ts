@@ -45,6 +45,8 @@ export const CmsSectionUpdateSchema = z.object({
 export const InitializePaymentSchema = z.object({
   planId: z.string().uuid(),
   provider: z.enum(['paystack', 'flutterwave']).optional(),
+  idempotencyKey: z.string().uuid().optional(),
+  autoRenewConsent: z.boolean().optional(),
 });
 
 export const UpdatePredictionSchema = z.object({

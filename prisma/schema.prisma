@@ -72,7 +72,9 @@ model Subscription {
   userId                String
   planId                String
   status                SubscriptionStatus @default(active)
-  autoRenew             Boolean            @default(true)
+  autoRenew             Boolean            @default(false)
+  autoRenewConsentAt    DateTime?
+  autoRenewTermsVersion String?
   startAt               DateTime
   endAt                 DateTime
   renewalProvider       PaymentProvider?
@@ -103,7 +105,9 @@ model Transaction {
   providerReference     String            @unique
   amount                Decimal           @db.Decimal(12, 2)
   currency              Currency
-  fxRateUsed            Decimal?          @db.Decimal(12, 6)
+  fxRateUsed            Decimal?          @db.Decimal(18, 10)
+  checkoutUrl           String?
+  autoRenewConsent      Boolean           @default(false)
   status                TransactionStatus @default(pending)
   idempotencyKey        String            @unique
   rawPayload            Json?
@@ -390,6 +394,25 @@ enum TransactionStatus {
   failed
   processing
   cancelled
+  refunded
+  reversed
+  disputed
+}
+
+model WebhookEvent {
+  id            String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  provider      PaymentProvider
+  eventKey      String    @unique
+  eventType     String
+  reference     String?
+  payload       Json
+  receivedAt    DateTime  @default(now())
+  processedAt   DateTime?
+  attempts      Int       @default(0)
+  lastError     String?
+
+  @@index([processedAt, receivedAt])
+  @@index([reference])
 }
 
 enum AccessScope {
