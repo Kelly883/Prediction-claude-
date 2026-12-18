@@ -12,6 +12,13 @@ export const RegisterSchema = z.object({
   ageConfirmed: z.literal(true, { message: 'You must confirm you are 18 or older' }),
 });
 
+/**
+ * Operator bootstrap (admin-setup) uses the same account fields but is not
+ * a public registration: no age attestation, it is gated by the bootstrap
+ * secret and only works before any admin exists.
+ */
+export const AdminSetupSchema = RegisterSchema.omit({ ageConfirmed: true });
+
 export const LoginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
