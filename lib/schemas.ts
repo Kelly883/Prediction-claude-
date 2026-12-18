@@ -9,7 +9,15 @@ export const RegisterSchema = z.object({
   phone: z.string().min(5).max(32),
   password: z.string().min(12).max(200).regex(/[A-Z]/, 'uppercase').regex(/[a-z]/, 'lowercase').regex(/[0-9]/, 'number'),
   country: z.string().min(2).max(56),
+  ageConfirmed: z.literal(true, { message: 'You must confirm you are 18 or older' }),
 });
+
+/**
+ * Operator bootstrap (admin-setup) uses the same account fields but is not
+ * a public registration: no age attestation, it is gated by the bootstrap
+ * secret and only works before any admin exists.
+ */
+export const AdminSetupSchema = RegisterSchema.omit({ ageConfirmed: true });
 
 export const LoginSchema = z.object({
   email: z.string().email(),
@@ -59,7 +67,7 @@ export const UpdatePredictionSchema = z.object({
   freeUntil: z.string().datetime().nullable().optional(),
   planIds: z.array(z.string()).optional(),
   status: z.enum(['draft', 'scheduled', 'published', 'archived']).optional(),
-  outcome: z.enum(['pending', 'won', 'lost']).optional(),
+  outcome: z.enum(['pending', 'won', 'lost', 'void']).optional(),
   items: z.array(z.object({
     id: z.string().optional(),
     match: z.string().optional(),

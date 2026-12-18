@@ -63,7 +63,7 @@ describe('Prediction Archive APIs', () => {
     expect(json).toEqual(posts);
     expect(mockPrisma.predictionPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: 'archived', outcome: { in: ['won', 'lost'] } },
+        where: { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } },
       })
     );
   });

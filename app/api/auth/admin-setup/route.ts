@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import { checkRateLimit, adminLimiter, getClientIp } from '@/lib/ratelimit';
 import { errorResponse, ApiError } from '@/lib/rbac';
-import { RegisterSchema } from '@/lib/schemas';
+import { AdminSetupSchema } from '@/lib/schemas';
 import { writeAudit } from '@/lib/audit';
 import { timingSafeStringEqual } from '@/lib/timing-safe';
 
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
       throw new ApiError(403, 'Admin setup requires a valid bootstrap secret.');
     }
 
-    const { name, email, phone, password, country } = RegisterSchema.parse(await req.json());
+    const { name, email, phone, password, country } = AdminSetupSchema.parse(await req.json());
     const passwordHash = await hashPassword(password);
 
     // ATOMIC CREATION & CONCURRENCY CONTROL:

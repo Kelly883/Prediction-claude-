@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     const where: any = {
       status: 'archived',
-      outcome: { in: ['won', 'lost'] },
+      outcome: { in: ['won', 'lost', 'void'] },
     };
 
     // Only expose records that genuinely belong to the requested plan.

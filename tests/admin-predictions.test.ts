@@ -201,17 +201,18 @@ describe('Admin Predictions API - Plan Specific Visibility', () => {
   });
 
   it('does not change status when outcome remains pending', async () => {
+    // Draft post: published content is frozen by the integrity guard.
     const existingPost = {
       id: 'post-100',
       title: 'Old Title',
-      status: 'published',
+      status: 'draft',
       outcome: 'pending',
       items: [],
     };
     const updatedPost = {
       id: 'post-100',
       title: 'Updated Title',
-      status: 'published',
+      status: 'draft',
       outcome: 'pending',
       items: [],
     };

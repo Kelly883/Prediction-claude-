@@ -11,7 +11,7 @@ type Post = {
   id: string;
   title: string;
   scheduledAt: string;
-  outcome: 'won' | 'lost';
+  outcome: 'won' | 'lost' | 'void';
   updatedAt: string;
   bookingCode: string;
   items: Array<{ match: string; prediction: string }>;
@@ -21,6 +21,7 @@ type Stats = {
   total: number;
   won: number;
   lost: number;
+  void?: number;
   winRate: number;
 };
 
@@ -229,6 +230,7 @@ export default function ArchiveClient({
           { label: 'Settled predictions', value: stats.total.toString(), key: 'total' },
           { label: 'Won', value: stats.won.toString(), key: 'won' },
           { label: 'Lost', value: stats.lost.toString(), key: 'lost' },
+          { label: 'Void', value: (stats.void ?? 0).toString(), key: 'void' },
           { label: 'Win rate', value: `${stats.winRate}%`, key: 'rate' },
         ].map((card) => (
           <div

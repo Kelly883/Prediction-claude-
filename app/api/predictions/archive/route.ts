@@ -17,13 +17,13 @@ export async function GET(req: NextRequest) {
     const { page, pageSize, offset } = parsePagination(req);
     const [posts, total] = await Promise.all([
       prisma.predictionPost.findMany({
-      where: { status: 'archived', outcome: { in: ['won', 'lost'] } },
+      where: { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } },
       orderBy: { updatedAt: 'desc' },
       include: { items: true },
       skip: offset,
       take: pageSize,
       }),
-      prisma.predictionPost.count({ where:  { status: 'archived', outcome: { in: ['won', 'lost'] } } }),
+      prisma.predictionPost.count({ where:  { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } } }),
     ]);
 
     const result = await Promise.all(
