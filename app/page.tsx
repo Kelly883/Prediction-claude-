@@ -15,8 +15,8 @@ import { ORG_JSON_LD, WEBSITE_JSON_LD, breadcrumbJsonLd, serializeJsonLd } from 
 
 export const metadata: Metadata = {
   ...buildMetadata({
-    title: 'PredictPro | Football Predictions, Matchday Insights & Results',
-    description: 'Explore football predictions, matchday insights, booking codes and transparent prediction results with PredictPro.',
+    title: 'Football Predictions Today, Betting Tips & Booking Codes | PredictPro',
+    description: 'Daily football predictions and betting tips with real booking codes, accumulator selections and a transparent results archive. Premier League, Champions League, La Liga and more.',
     pathname: '/',
   }),
 };

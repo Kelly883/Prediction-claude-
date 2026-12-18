@@ -8,7 +8,7 @@ import { breadcrumbJsonLd, serializeJsonLd } from '@/lib/seo/structured-data';
 import { addUtcDays, dailyPostQuery, selectPublicItemsForDay, utcDayBounds } from '@/lib/predictions/daily';
 
 export const metadata: Metadata = buildMetadata({
-  title: "Tomorrow's Football Predictions — PredictPro",
+  title: "Football Predictions Tomorrow — Tips & Booking Codes | PredictPro",
   description: 'Preview tomorrow football predictions. Subscribe to unlock full tips with booking codes.',
   pathname: '/predictions/tomorrow',
 });

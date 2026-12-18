@@ -68,7 +68,11 @@ export default function Footer() {
         <nav className="footer__nav-section" aria-labelledby="footer-platform">
           <h4 id="footer-platform" className="footer__heading">Platform</h4>
           <ul className="footer__link-list">
-            <li><Link href="/football-predictions" className="footer__link">Predictions</Link></li>
+            <li><Link href="/football-predictions" className="footer__link">Football Predictions</Link></li>
+            <li><Link href="/predictions/today" className="footer__link">Predictions Today</Link></li>
+            <li><Link href="/predictions/tomorrow" className="footer__link">Predictions Tomorrow</Link></li>
+            <li><Link href="/leagues/premier-league" className="footer__link">Premier League Predictions</Link></li>
+            <li><Link href="/leagues/champions-league" className="footer__link">Champions League Predictions</Link></li>
             <li><Link href="/archive" className="footer__link">Results Archive</Link></li>
             <li><Link href="/pricing" className="footer__link">Pricing</Link></li>
             <li><Link href="/how-it-works" className="footer__link">How It Works</Link></li>
@@ -87,7 +91,7 @@ export default function Footer() {
 
       <div className="footer__bottom">
         <p className="footer__disclaimer">
-          Predictions are provided for informational purposes only. We do not guarantee winnings. Please gamble responsibly and only if you are of legal gambling age in your country.
+          18+ only. Predictions are provided for informational purposes only and we do not guarantee winnings. Please gamble responsibly, never bet more than you can afford to lose, and only if you are of legal gambling age in your country.
         </p>
         <div className="footer__copyright-row">
           <span className="footer__copyright">&copy; 2026 PredictPro. All rights reserved.</span>

@@ -8,7 +8,7 @@ import { breadcrumbJsonLd, ORG_JSON_LD, serializeJsonLd } from '@/lib/seo/struct
 import ArchiveClient from './_archive-client';
 
 export const metadata: Metadata = buildMetadata({
-  title: 'Prediction Archive — PredictPro',
+  title: 'Prediction Results Archive — Won/Lost Track Record | PredictPro',
   description: 'Inspect historical football prediction performance by subscription plan. Transparent won/lost results with booking codes.',
   pathname: '/archive',
 });

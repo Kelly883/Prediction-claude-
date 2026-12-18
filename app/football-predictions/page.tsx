@@ -5,8 +5,8 @@ import { buildMetadata } from '@/lib/seo/metadata';
 import { breadcrumbJsonLd, ORG_JSON_LD, serializeJsonLd } from '@/lib/seo/structured-data';
 
 export const metadata = buildMetadata({
-  title: 'Football Predictions — PredictPro',
-  description: 'Verified football predictions with real booking codes. Subscribe once and get every tip your plan covers before every matchday.',
+  title: 'Football Predictions & Betting Tips Today | PredictPro',
+  description: 'Verified football predictions and betting tips for today and tomorrow, with real booking codes for accumulators. Subscribe once and get every tip your plan covers before every matchday.',
   pathname: '/football-predictions',
 });
 

@@ -9,6 +9,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/`, priority: 1.0, changeFrequency: 'daily' as const },
     { url: `${baseUrl}/football-predictions`, priority: 0.9, changeFrequency: 'weekly' as const },
     { url: `${baseUrl}/pricing`, priority: 0.9, changeFrequency: 'weekly' as const },
+    { url: `${baseUrl}/how-it-works`, priority: 0.8, changeFrequency: 'weekly' as const },
     { url: `${baseUrl}/faq`, priority: 0.8, changeFrequency: 'weekly' as const },
     { url: `${baseUrl}/privacy`, priority: 0.3, changeFrequency: 'monthly' as const },
     { url: `${baseUrl}/terms`, priority: 0.3, changeFrequency: 'monthly' as const },
@@ -38,5 +39,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
   }
 
-  return publicPages;
+  const now = new Date();
+  return publicPages.map((p) => ({ ...p, lastModified: now }));
 }
