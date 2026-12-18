@@ -33,7 +33,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="apple-touch-icon" href="/icon-192.svg" />
       </head>
       <body>
-        {children}
+        <a href="#main-content" className="skip-link">Skip to content</a>
+        <div id="main-content">{children}</div>
         <ServiceWorkerRegistration />
       </body>
     </html>

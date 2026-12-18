@@ -95,7 +95,7 @@ describe('Public archive API — plan separation', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           status: 'archived',
-          outcome: { in: ['won', 'lost'] },
+          outcome: { in: ['won', 'lost', 'void'] },
           planIds: { has: 'plan-free' },
         }),
       }),
@@ -154,7 +154,7 @@ describe('Public archive API — plan separation', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           status: 'archived',
-          outcome: { in: ['won', 'lost'] },
+          outcome: { in: ['won', 'lost', 'void'] },
         }),
       }),
     );
@@ -170,7 +170,7 @@ describe('Public archive API — plan separation', () => {
     await GET(new NextRequest(`${baseUrl}?plan=plan-free`));
     const where = mockPrisma.predictionPost.findMany.mock.calls[0][0].where;
     expect(where.status).toBe('archived');
-    expect(where.outcome).toEqual({ in: ['won', 'lost'] });
+    expect(where.outcome).toEqual({ in: ['won', 'lost', 'void'] });
     expect(where.outcome).not.toContain('pending');
     expect(where.outcome).not.toContain('draft');
   });

@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     const { page, pageSize, offset } = parsePagination(req);
 
     const posts = await prisma.predictionPost.findMany({
-      where: { status: 'archived', outcome: { in: ['won', 'lost'] } },
+      where: { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } },
       orderBy: { updatedAt: 'desc' },
       include: { items: true, media: true },
       skip: offset,
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     });
 
     const total = await prisma.predictionPost.count({
-      where: { status: 'archived', outcome: { in: ['won', 'lost'] } },
+      where: { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } },
     });
 
     const res = NextResponse.json(posts);

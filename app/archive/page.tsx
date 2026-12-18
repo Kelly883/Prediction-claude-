@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { buildMetadata } from '@/lib/seo/metadata';
 import { breadcrumbJsonLd, ORG_JSON_LD, serializeJsonLd } from '@/lib/seo/structured-data';
 import ArchiveClient from './_archive-client';
+import { archiveStats } from '@/lib/predictions/integrity';
 
 export const metadata: Metadata = buildMetadata({
   title: 'Prediction Results Archive — Won/Lost Track Record | PredictPro',
@@ -38,7 +39,7 @@ export default async function PublicArchivePage({ searchParams }: PageProps) {
 
   let posts: any[] = [];
   let totalRecords = 0;
-  let stats = { total: 0, won: 0, lost: 0, winRate: 0 };
+  let stats = { total: 0, won: 0, lost: 0, void: 0, winRate: 0 };
   let error: string | null = null;
 
   if (invalidPlan) {
@@ -46,7 +47,7 @@ export default async function PublicArchivePage({ searchParams }: PageProps) {
   } else if (selectedPlanId) {
     const baseWhere: Prisma.PredictionPostWhereInput = {
       status: 'archived',
-      outcome: { in: ['won', 'lost'] },
+      outcome: { in: ['won', 'lost', 'void'] },
       planIds: { has: selectedPlanId },
     };
     [posts, totalRecords] = await Promise.all([
@@ -75,18 +76,12 @@ export default async function PublicArchivePage({ searchParams }: PageProps) {
     // paginated page of records. Use dedicated count queries over the full
     // filtered dataset so win rate / won / lost are correct regardless of how
     // many records are displayed per page.
-    const [wonCount, lostCount] = await Promise.all([
+    const [wonCount, lostCount, voidCount] = await Promise.all([
       prisma.predictionPost.count({ where: { ...baseWhere, outcome: 'won' } }),
       prisma.predictionPost.count({ where: { ...baseWhere, outcome: 'lost' } }),
+      prisma.predictionPost.count({ where: { ...baseWhere, outcome: 'void' } }),
     ]);
-
-    const settled = wonCount + lostCount;
-    stats = {
-      total: settled,
-      won: wonCount,
-      lost: lostCount,
-      winRate: settled ? Math.round((wonCount / settled) * 100) : 0,
-    };
+    stats = archiveStats(wonCount, lostCount, voidCount);
   }
 
   const breadcrumbs = breadcrumbJsonLd([

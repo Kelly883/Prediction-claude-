@@ -27,6 +27,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [country, setCountry] = useState('NG');
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState<string>('');
@@ -71,7 +72,7 @@ export default function RegisterPage() {
       const registerRes = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, phone, password, country }),
+        body: JSON.stringify({ name, email, phone, password, country, ageConfirmed }),
       });
       const registerData = await registerRes.json();
       if (!registerRes.ok) throw new Error(registerData.error ?? 'Couldn\u2019t create your account');
@@ -208,7 +209,25 @@ export default function RegisterPage() {
               </select>
             </div>
 
-            {error && <div className="error-text">{error}</div>}
+            <div className="field">
+              <label htmlFor="ageConfirmed" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, lineHeight: 1.5 }}>
+                <input
+                  id="ageConfirmed"
+                  type="checkbox"
+                  required
+                  checked={ageConfirmed}
+                  onChange={(e) => setAgeConfirmed(e.target.checked)}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  I confirm I am 18 or older (or of legal gambling age in my country) and I agree to the{' '}
+                  <Link href="/terms">Terms of Service</Link> and <Link href="/privacy">Privacy Policy</Link>.
+                  Predictions are not guarantees — please gamble responsibly.
+                </span>
+              </label>
+            </div>
+
+            {error && <div className="error-text" role="alert">{error}</div>}
 
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={loading}>
               {loading ? 'Creating account…' : 'Create account'}

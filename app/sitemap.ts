@@ -1,5 +1,5 @@
 import { MetadataRoute } from 'next';
-import { getPublishedTipCount } from '@/lib/stats';
+import { GUIDES, MARKET_PAGES } from '@/lib/seo/content';
 import { getBaseUrl } from '@/lib/seo/metadata';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -16,12 +16,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/archive`, priority: 0.7, changeFrequency: 'daily' as const },
   ];
 
-  const tipCount = await getPublishedTipCount();
-  if (tipCount > 0) {
-    publicPages.push(
-      { url: `${baseUrl}/predictions/today`, priority: 0.8, changeFrequency: 'daily' as const },
-      { url: `${baseUrl}/predictions/tomorrow`, priority: 0.8, changeFrequency: 'daily' as const },
-    );
+  publicPages.push(
+    { url: `${baseUrl}/predictions/today`, priority: 0.9, changeFrequency: 'daily' as const },
+    { url: `${baseUrl}/predictions/tomorrow`, priority: 0.8, changeFrequency: 'daily' as const },
+    { url: `${baseUrl}/betting-tips`, priority: 0.8, changeFrequency: 'weekly' as const },
+    { url: `${baseUrl}/guides`, priority: 0.8, changeFrequency: 'weekly' as const },
+    { url: `${baseUrl}/refund-policy`, priority: 0.3, changeFrequency: 'monthly' as const },
+  );
+  for (const m of MARKET_PAGES) {
+    publicPages.push({ url: `${baseUrl}/betting-tips/${m.slug}`, priority: 0.7, changeFrequency: 'weekly' as const });
+  }
+  for (const g of GUIDES) {
+    publicPages.push({ url: `${baseUrl}/guides/${g.slug}`, priority: 0.6, changeFrequency: 'monthly' as const });
   }
 
   const leagues = [
@@ -39,6 +45,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
   }
 
-  const now = new Date();
-  return publicPages.map((p) => ({ ...p, lastModified: now }));
+  return publicPages;
 }

@@ -9,6 +9,7 @@ export const RegisterSchema = z.object({
   phone: z.string().min(5).max(32),
   password: z.string().min(12).max(200).regex(/[A-Z]/, 'uppercase').regex(/[a-z]/, 'lowercase').regex(/[0-9]/, 'number'),
   country: z.string().min(2).max(56),
+  ageConfirmed: z.literal(true, { message: 'You must confirm you are 18 or older' }),
 });
 
 export const LoginSchema = z.object({
@@ -59,7 +60,7 @@ export const UpdatePredictionSchema = z.object({
   freeUntil: z.string().datetime().nullable().optional(),
   planIds: z.array(z.string()).optional(),
   status: z.enum(['draft', 'scheduled', 'published', 'archived']).optional(),
-  outcome: z.enum(['pending', 'won', 'lost']).optional(),
+  outcome: z.enum(['pending', 'won', 'lost', 'void']).optional(),
   items: z.array(z.object({
     id: z.string().optional(),
     match: z.string().optional(),

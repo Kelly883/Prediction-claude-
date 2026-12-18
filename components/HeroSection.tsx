@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 
 export default function HeroSection() {
   return (
@@ -12,19 +13,13 @@ export default function HeroSection() {
           minHeight: '500px',
         }}
       >
-        <img
+        <Image
           src="/images/football_hero_stadium_1796470300603.jpg"
           alt="Football player striking a ball on a stadium pitch under night floodlights"
-          referrerPolicy="no-referrer"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'center 35%',
-            zIndex: 0,
-          }}
+          fill
+          priority
+          sizes="100vw"
+          style={{ objectFit: 'cover', objectPosition: 'center 35%', zIndex: 0 }}
         />
         <div
           className="absolute inset-0"

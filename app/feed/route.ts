@@ -4,7 +4,6 @@ import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/seo/metadata';
 
 export const dynamic = 'force-dynamic';
-export const revalidate = 3600;
 
 function escapeXml(str: string): string {
   return str
@@ -22,17 +21,17 @@ export async function GET(req: NextRequest) {
   const baseUrl = getBaseUrl();
   
   const posts = await prisma.predictionPost.findMany({
-    where: { status: 'archived', outcome: { in: ['won', 'lost'] } },
+    where: { status: 'archived', outcome: { in: ['won', 'lost', 'void'] } },
     orderBy: { updatedAt: 'desc' },
     take: 50,
     include: { items: true },
   });
 
-  const feedUrl = `${baseUrl}/feed.xml`;
+  const feedUrl = `${baseUrl}/feed`;
   const siteUrl = baseUrl;
 
   const itemsXml = posts.map((post) => {
-    const postUrl = `${baseUrl}/archive/${post.id}`;
+    const postUrl = `${baseUrl}/archive`;
     const pubDate = new Date(post.scheduledAt).toUTCString();
     const description = post.items
       ?.map((item) => `${item.match}: ${item.prediction}`)
@@ -45,7 +44,6 @@ export async function GET(req: NextRequest) {
       <guid isPermaLink="true">${postUrl}</guid>
       <pubDate>${pubDate}</pubDate>
       <description>${escapeXml(description)}</description>
-      ${post.bookingCode ? `<category>${escapeXml(post.bookingCode)}</category>` : ''}
       <category>${escapeXml(post.outcome)}</category>
     </item>`;
   }).join('');

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit, publicLimiter, getClientIp } from '@/lib/ratelimit';
+import { redis } from '@/lib/redis';
 
 export const runtime = 'nodejs';
 
@@ -16,11 +17,18 @@ export async function GET(req: NextRequest) {
     await prisma.$queryRaw`SELECT 1`;
     const dbLatencyMs = Date.now() - dbLatencyStart;
 
+    let redisStatus = 'ok';
+    try {
+      if (typeof (redis as any).ping === 'function') await (redis as any).ping();
+    } catch {
+      redisStatus = 'degraded';
+    }
     return NextResponse.json({
-      status: 'ok',
+      status: redisStatus === 'ok' ? 'ok' : 'degraded',
       timestamp: new Date().toISOString(),
       checks: {
         database: { status: 'ok', latencyMs: dbLatencyMs },
+        redis: { status: redisStatus },
       },
     });
   } catch (err) {

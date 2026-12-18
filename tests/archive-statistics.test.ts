@@ -72,7 +72,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       const outcome = args?.where?.outcome;
       if (outcome === 'won') return Promise.resolve(60);
       if (outcome === 'lost') return Promise.resolve(40);
-      if (outcome && 'in' in outcome && Array.isArray(outcome.in)) {
+      if (outcome && typeof outcome === 'object' && 'in' in outcome && Array.isArray(outcome.in)) {
         return Promise.resolve(100);
       }
       return Promise.resolve(0);
@@ -82,7 +82,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       searchParams: Promise.resolve({ plan: 'plan-free' }),
     } as any);
     const stats = findArchiveClientStats(rendered);
-    expect(stats).toEqual({ total: 100, won: 60, lost: 40, winRate: 60 });
+    expect(stats).toEqual({ total: 100, won: 60, lost: 40, void: 0, winRate: 60 });
   });
 
   it('statistics remain identical when moving from page 1 to page 2', async () => {
@@ -91,7 +91,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       const outcome = args?.where?.outcome;
       if (outcome === 'won') return Promise.resolve(60);
       if (outcome === 'lost') return Promise.resolve(40);
-      if (outcome && 'in' in outcome && Array.isArray(outcome.in)) {
+      if (outcome && typeof outcome === 'object' && 'in' in outcome && Array.isArray(outcome.in)) {
         return Promise.resolve(100);
       }
       return Promise.resolve(0);
@@ -108,7 +108,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
     const statsPage2 = findArchiveClientStats(rendered2);
 
     expect(statsPage2).toEqual(statsPage1);
-    expect(statsPage1).toEqual({ total: 100, won: 60, lost: 40, winRate: 60 });
+    expect(statsPage1).toEqual({ total: 100, won: 60, lost: 40, void: 0, winRate: 60 });
   });
 
   it('selecting another plan produces statistics for that plan only', async () => {
@@ -120,7 +120,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       if (!isVip) return Promise.resolve(0);
       if (outcome === 'won') return Promise.resolve(20);
       if (outcome === 'lost') return Promise.resolve(10);
-      if (outcome && 'in' in outcome && Array.isArray(outcome.in)) {
+      if (outcome && typeof outcome === 'object' && 'in' in outcome && Array.isArray(outcome.in)) {
         return Promise.resolve(30);
       }
       return Promise.resolve(0);
@@ -130,7 +130,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       searchParams: Promise.resolve({ plan: 'plan-vip' }),
     } as any);
     const stats = findArchiveClientStats(rendered);
-    expect(stats).toEqual({ total: 30, won: 20, lost: 10, winRate: 67 });
+    expect(stats).toEqual({ total: 30, won: 20, lost: 10, void: 0, winRate: 67 });
   });
 
   it('records belonging exclusively to another plan are excluded', async () => {
@@ -146,7 +146,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       searchParams: Promise.resolve({ plan: 'plan-free' }),
     } as any);
     const stats = findArchiveClientStats(rendered);
-    expect(stats).toEqual({ total: 0, won: 0, lost: 0, winRate: 0 });
+    expect(stats).toEqual({ total: 0, won: 0, lost: 0, void: 0, winRate: 0 });
   });
 
   it('pending predictions do not affect settled statistics', async () => {
@@ -155,7 +155,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       const outcome = args?.where?.outcome;
       if (outcome === 'won') return Promise.resolve(50);
       if (outcome === 'lost') return Promise.resolve(25);
-      if (outcome && 'in' in outcome && Array.isArray(outcome.in)) {
+      if (outcome && typeof outcome === 'object' && 'in' in outcome && Array.isArray(outcome.in)) {
         return Promise.resolve(75);
       }
       return Promise.resolve(0);
@@ -167,7 +167,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
     const stats = findArchiveClientStats(rendered);
     // Pending records are never in baseWhere (outcome in [won,lost]), so they
     // do not contribute to won/lost/settled counts.
-    expect(stats).toEqual({ total: 75, won: 50, lost: 25, winRate: 67 });
+    expect(stats).toEqual({ total: 75, won: 50, lost: 25, void: 0, winRate: 67 });
   });
 
   it('empty archive returns zero counts and a safe win rate', async () => {
@@ -178,7 +178,7 @@ describe('Archive page full-dataset statistics (G-1 fix)', () => {
       searchParams: Promise.resolve({ plan: 'plan-free' }),
     } as any);
     const stats = findArchiveClientStats(rendered);
-    expect(stats).toEqual({ total: 0, won: 0, lost: 0, winRate: 0 });
+    expect(stats).toEqual({ total: 0, won: 0, lost: 0, void: 0, winRate: 0 });
   });
 
   it('pagination still returns only the requested page size', async () => {

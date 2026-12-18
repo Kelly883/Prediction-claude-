@@ -43,7 +43,7 @@ export function breadcrumbJsonLd(items: { name: string; href: string }[]) {
       '@type': 'ListItem',
       position: index + 1,
       name: item.name,
-      item: item.href,
+      item: item.href.startsWith('http') ? item.href : `${getBaseUrl()}${item.href}`,
     })),
   };
 }

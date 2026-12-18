@@ -472,6 +472,7 @@ export default function EditPredictionPage() {
                   <option value="pending">Pending</option>
                   <option value="won">Won</option>
                   <option value="lost">Lost</option>
+                  <option value="void">Void (postponed/abandoned)</option>
                 </select>
               </div>
 

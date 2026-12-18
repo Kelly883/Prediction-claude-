@@ -1,5 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap');
-
+/* Fonts: system stacks via --font-* variables (CSP blocks external font hosts; no render-blocking import). */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -4577,3 +4576,16 @@ textarea:focus-visible {
 }
 
 
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 10px 16px;
+  background: #16a34a;
+  color: #fff;
+}
+.skip-link:focus {
+  left: 0;
+}
